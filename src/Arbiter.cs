@@ -53,6 +53,8 @@ namespace UartHub
         public bool Internal;
         /// <summary>probe 게이트를 자동 깨우기 조건(커널 줄 무음, 부록 C.13 ③)으로 본다 — wait --nudge(auto_nudge 일 때).</summary>
         public bool Nudge;
+        /// <summary>.log 의 '>>> [태그 id]' 태그(없으면 출처로 정함). 허브가 스스로 보내는 run(LanManager = "hub-lan")을 사람·Claude 와 구분한다.</summary>
+        public string LogTag;
 
         public string ReqId { get; internal set; }
         public string MarkerId { get; internal set; }
@@ -647,7 +649,7 @@ namespace UartHub
                 r.Complete(Busy(r, sn, reason), 101);
             }
 
-            static string Tag(TxRequest r) => r.Source == TxSource.Spool ? "tx" : r.Gate == TxGate.Force ? "claude-force" : "claude";
+            static string Tag(TxRequest r) => r.LogTag ?? (r.Source == TxSource.Spool ? "tx" : r.Gate == TxGate.Force ? "claude-force" : "claude");
 
             // ---------------------------------------------------------- 송신
             void WaitGap()

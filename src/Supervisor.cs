@@ -901,6 +901,7 @@ namespace UartHub
                     catch (JsonException) { }
                     string respPath = Path.Combine(respDir, id + ".json");
                     if (verb == "connect" || verb == "disconnect") { StartConnectRequest(verb, from, args, id, respPath); continue; }   // 오래 걸림: 끝나면 응답(X5)
+                    if (verb == "confirm") { StartConfirmRequest(from, args, id, respPath); continue; }                                // `uart fw` 확인 창: 사람이 답하면 응답
                     JObj r;
                     try { r = Handle(verb, from, args); }
                     catch (Exception e) { LogError(e); r = new JObj().Set("status", "hub_down").Set("exit", 103L).Set("error", L.T("감독 내부 오류: " + e.Message, "Supervisor internal error: " + e.Message)); }
@@ -1311,11 +1312,72 @@ namespace UartHub
                 try
                 {
                     int baud = 0;
-                    if (args.Count > (verb == "connect" ? 2 : 1)) r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T(verb + ": 인자가 많음(" + string.Join(" ", args) + ")", verb + ": too many arguments (" + string.Join(" ", args) + ")"));
-                    else if (args.Count == 2 && (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out baud) || !Config.IsStandardBaud(baud)))
-                        r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T("baud 는 " + Config.StandardBaudText + " 중 하나: '" + args[1] + "'", "baud must be one of " + Config.StandardBaudText + ": '" + args[1] + "'"));
-                    else if (verb == "connect") r = args.Count == 0 ? flow.Table() : flow.Connect(args[0], from, baud);
+                    bool? lan = null;
+                    string bad = null;
+                    foreach (var t in args.Skip(1))
+                    {
+                        if (verb == "connect" && (t == "lan" || t == "nolan") && lan == null) { lan = t == "lan"; continue; }
+                        if (verb == "connect" && baud == 0 && int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out int b) && Config.IsStandardBaud(b)) { baud = b; continue; }
+                        bad = t;
+                        break;
+                    }
+                    if (args.Count > (verb == "connect" ? 3 : 1)) r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T(verb + ": 인자가 많음(" + string.Join(" ", args) + ")", verb + ": too many arguments (" + string.Join(" ", args) + ")"));
+                    else if (bad != null)
+                        r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T("baud 는 " + Config.StandardBaudText + " 중 하나, 또는 lan|nolan: '" + bad + "'", "baud must be one of " + Config.StandardBaudText + ", or lan|nolan: '" + bad + "'"));
+                    else if (verb == "connect") r = args.Count == 0 ? flow.Table() : flow.Connect(args[0], from, baud, lan);
                     else r = args.Count == 1 ? flow.Disconnect(args[0], from) : new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T("disconnect: COMx 가 필요함", "disconnect: COMx is required"));
+                }
+                catch (Exception e) { LogError(e); r = new JObj().Set("status", "hub_down").Set("exit", 103L).Set("error", L.T("감독 내부 오류: " + e.GetType().Name + ": " + e.Message, "Supervisor internal error: " + e.GetType().Name + ": " + e.Message)); }
+                if (File.Exists(cancel)) { HubFiles.TryDelete(cancel); log.Write(L.T("감독 요청 " + id + ": 요청자가 떠남 — 응답은 쓰지 않음", "Supervisor request " + id + ": the requester left — no reply written")); return; }
+                HubFiles.TryWriteAtomic(respPath, r.ToString());
+            });
+        }
+
+        /// <summary>
+        /// 감독 요청 confirm(`uart fw` 가 펌웨어를 쓰기 직전): args[0] = {"title","head","body","bullets":[…],"note","ok","timeout_ms"} JSON.
+        /// connect 와 같은 맨 앞 확인 창(Enter·Esc = 취소 — 되돌릴 수 없는 동작). 응답 {status ok, answer: yes|no}.
+        /// 창을 띄울 곳이 없으면(트레이 없는 실제 모드) 103 — 사람 확인 없이 진행하지 않는다.
+        /// </summary>
+        void StartConfirmRequest(string from, List<string> args, string id, string respPath)
+        {
+            log.Write(L.T("감독 요청 confirm (" + from + ")", "Supervisor request confirm (" + from + ")"));
+            string cancel = Path.Combine(HubFiles.ReqDir(hubDir), id + ".cancel");
+            IConnectUi ui = ConnectUi;
+            if (ui == null && SystemAccess.IsTest) ui = LazyInitializer.EnsureInitialized(ref testUi, () => new TestConnectUi(s => log.Write(s)));
+            Task.Run(() =>
+            {
+                JObj r;
+                try
+                {
+                    UiText t = null;
+                    int timeoutMs = 120000;
+                    if (args.Count == 1)
+                    {
+                        try
+                        {
+                            using var d = JsonDocument.Parse(args[0]);
+                            var e = d.RootElement;
+                            t = new UiText { OkIsDefault = false };
+                            if (HubFiles.Str(e, "title") is string ti) t.Title = ti;
+                            t.Head = HubFiles.Str(e, "head");
+                            t.Body = HubFiles.Str(e, "body");
+                            t.Note = HubFiles.Str(e, "note");
+                            t.Ok = HubFiles.Str(e, "ok") ?? L.T("진행", "Proceed");
+                            if (e.TryGetProperty("bullets", out var b) && b.ValueKind == JsonValueKind.Array)
+                                foreach (var x in b.EnumerateArray()) if (x.ValueKind == JsonValueKind.String) t.Bullets.Add(x.GetString());
+                            long tm = HubFiles.Long(e, "timeout_ms");
+                            if (tm >= 5000 && tm <= 600000) timeoutMs = (int)tm;
+                        }
+                        catch (JsonException) { t = null; }
+                    }
+                    if (t == null || string.IsNullOrEmpty(t.Head)) r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T("confirm: 인자는 JSON 하나(head 필수)", "confirm: one JSON argument (head required)"));
+                    else if (ui == null) r = new JObj().Set("status", "hub_down").Set("exit", 103L).Set("error", L.T("확인 창을 띄울 곳이 없음(트레이 없이 실행 중) — 확인 없이 진행하지 않음", "No place to show the confirmation window (running without a tray) — not proceeding without confirmation"));
+                    else
+                    {
+                        bool yes = ui.Confirm(t, timeoutMs, () => File.Exists(cancel));
+                        log.Write(L.T("confirm " + id + ": " + (yes ? "진행" : "취소") + " — " + t.Head, "confirm " + id + ": " + (yes ? "proceed" : "cancel") + " — " + t.Head));
+                        r = new JObj().Set("status", "ok").Set("exit", 0L).Set("answer", yes ? "yes" : "no");
+                    }
                 }
                 catch (Exception e) { LogError(e); r = new JObj().Set("status", "hub_down").Set("exit", 103L).Set("error", L.T("감독 내부 오류: " + e.GetType().Name + ": " + e.Message, "Supervisor internal error: " + e.GetType().Name + ": " + e.Message)); }
                 if (File.Exists(cancel)) { HubFiles.TryDelete(cancel); log.Write(L.T("감독 요청 " + id + ": 요청자가 떠남 — 응답은 쓰지 않음", "Supervisor request " + id + ": the requester left — no reply written")); return; }

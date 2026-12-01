@@ -422,6 +422,7 @@ namespace UartHub
             if (a.Pos.Count == 0) return Reject(null, L.T(a.Cmd + ": 대상 <c> 가 필요함", a.Cmd + ": target <c> is required"));
             var c = Resolve(a.Pos[0], out JObj rerr);
             if (c == null) return rerr;
+            if (a.Cmd == "lan") return LanCmd(c, a);
             int need = a.Cmd == "run" || a.Cmd == "send" ? 2 : 1;
             if (a.Pos.Count != need) return Reject(c, L.T(a.Cmd + ": 인자 수가 " + need + "개여야 함(명령은 따옴표로 한 인자)", a.Cmd + ": needs exactly " + need + " argument(s) (quote the command as one argument)"));
 
@@ -728,6 +729,7 @@ namespace UartHub
             }
             else o.Null("state").Null("blocked_reason");
             o.Set("queue", (long)hub.Arbiter.Pending(c)).Set("rx_bytes", c.RxBytes).Set("tx_bytes", c.TxBytes);
+            if (hub.Lan.Brief(c) is JObj lan) o.Set("lan", lan);
             if (detail && Sessions.Get(c.TcpPort) is AgingSession ss)                // 부록 C.12: 트레이 정보 줄·아이콘·터미널 제목(감독이 1초마다 읽음 — 가벼운 값만)
                 o.Set("session", SessionBrief(ss, hub.Clock.Now));
             if (detail)
@@ -822,16 +824,17 @@ namespace UartHub
         /// </summary>
         JObj CableCmd(Args a)
         {
-            const string Usage = "cable decide <id> board|ignore | cable exclude <id> | cable include <id> | cable baud <id> <rate> | cable remembered | cable forget <id>";
+            const string Usage = "cable decide <id> board|ignore | cable exclude <id> | cable include <id> | cable baud <id> <rate> | cable lan <id> on|off | cable remembered | cable forget <id>";
             string verb = a.Pos.Count > 0 ? a.Pos[0] : null;
             if (verb == "remembered" || verb == "forget") return ForgetCmd(verb, a, Usage);
-            if (verb != "decide" && verb != "exclude" && verb != "include" && verb != "baud") return Reject(null, Usage);
-            if (a.Pos.Count != (verb == "decide" || verb == "baud" ? 3 : 2)) return Reject(null, Usage);
+            if (verb != "decide" && verb != "exclude" && verb != "include" && verb != "baud" && verb != "lan") return Reject(null, Usage);
+            if (a.Pos.Count != (verb == "decide" || verb == "baud" || verb == "lan" ? 3 : 2)) return Reject(null, Usage);
             var c = hub.Cables.Find(a.Pos[1]);
             if (c == null) return hub.Arbiter.Error(null, 102, "no_cable", L.T("케이블 '" + a.Pos[1] + "' 없음(이번 허브 실행에서 보이지 않음)", "No cable '" + a.Pos[1] + "' (not seen in this hub run)"));
             if (c.Mode == "ignore") return Reject(c, L.T("config.json 이 제외함(cables." + c.Id + ".mode = ignore) — 트레이에서 바꿀 수 없음", "excluded by config.json (cables." + c.Id + ".mode = ignore) — cannot be changed from the tray"));
             bool pending = c.TcpPort == 0;
             if (verb == "baud") return BaudCmd(c, a.Pos[2]);
+            if (verb == "lan") return CableLanCmd(c, a.Pos[2]);
             if (verb == "decide")
             {
                 string ans = a.Pos[2];
@@ -844,6 +847,61 @@ namespace UartHub
             bool ok = verb == "exclude" ? hub.Cables.Exclude(c) : hub.Cables.Include(c);
             if (!ok) return Reject(c, L.T(verb + " 할 수 없는 케이블(" + c.StatusText + ")", "cannot " + verb + " this cable (" + c.StatusText + ")"));
             return hub.Arbiter.Resp("ok", 0, c, c.Ring?.Format(c.Ring.End)).Set("cable_status", c.StatusText);
+        }
+
+        /// <summary>
+        /// lan &lt;c&gt; [status|up|down]: USB-LAN 통로 상태 / 이번 허브 실행 동안 켜고 바로 올리기 / 끄고 보드에서 내리기(Lan.cs).
+        /// 저장되는 켜기·끄기는 /connect-uart COMx lan|nolan(감독 → cable lan). 보드 규칙(제품 프로필 usb_lan)이 없으면 up 은 106.
+        /// </summary>
+        JObj LanCmd(Cable c, Args a)
+        {
+            string verb = a.Pos.Count >= 2 ? a.Pos[1] : "status";
+            if (a.Pos.Count > 2 || (verb != "status" && verb != "up" && verb != "down")) return Reject(c, L.T("사용: lan <c> [status|up|down]", "Usage: lan <c> [status|up|down]"));
+            string board = BoardOf(c);
+            bool hasRule = ProductProfile.Current.UsbLanFor(board) != null;
+            if (verb == "up")
+            {
+                if (!hasRule) return Reject(c, L.T("보드 '" + (board ?? "?") + "' 에 맞는 usb_lan 규칙이 없음(제품 프로필 " + ProductProfile.FileName + ")", "No usb_lan rule matches board '" + (board ?? "?") + "' (product profile " + ProductProfile.FileName + ")"));
+                hub.Lan.Up(c);
+            }
+            long rc = 0;
+            string st = "ok";
+            if (verb == "down") (st, rc) = hub.Lan.Down(c);
+            var o = hub.Arbiter.Resp("ok", 0, c, null).Set("lan", hub.Lan.Brief(c) ?? new JObj().Set("enabled", false).Set("state", "off")).Set("rule", hasRule);
+            if (verb == "down" && (st != "ok" || rc != 0)) o.Set("down_status", st).Set("down_rc", rc);
+            return o;
+        }
+
+        /// <summary>cable lan &lt;id&gt; on|off(감독의 /connect-uart COMx lan|nolan): 실행 중 값 + config.json cables.&lt;id&gt;.lan 저장(Config.WithCableLan — 다른 키 그대로).</summary>
+        JObj CableLanCmd(Cable c, string v)
+        {
+            if (v != "on" && v != "off") return Reject(c, L.T("cable lan <id> on|off", "cable lan <id> on|off"));
+            bool on = v == "on";
+            string board = BoardOf(c);
+            if (on && ProductProfile.Current.UsbLanFor(board) == null)
+                return Reject(c, L.T("보드 '" + (board ?? "?") + "' 에 맞는 usb_lan 규칙이 없음(제품 프로필) — LAN 을 쓸 수 없음", "No usb_lan rule matches board '" + (board ?? "?") + "' (product profile) — LAN cannot be used"));
+            hub.Lan.SetEnabled(c.Id, on);
+            string err = null;
+            bool persisted = false;
+            string path = HubFiles.ConfigPath(hub.Config.EffectiveHubDir);
+            try
+            {
+                string text = File.Exists(path) ? HubFiles.ReadShared(path) : null;
+                if (File.Exists(path) && text == null) err = L.T("config.json 을 읽지 못함", "could not read config.json");
+                else
+                {
+                    string n = Config.WithCableLan(text, c.Id, on, out string why);
+                    if (n == null) err = why;
+                    else if (n == text) persisted = true;
+                    else if (HubFiles.TryWriteAtomic(path, n)) persisted = true;
+                    else err = L.T("config.json 쓰기 실패", "config.json write failed");
+                }
+            }
+            catch (Exception e) { err = e.GetType().Name + ": " + e.Message; }
+            hub.Log.Write("cable lan " + c.Id + " " + v + (persisted ? " (config.json)" : " (this run only: " + err + ")"));
+            var o = hub.Arbiter.Resp("ok", 0, c, null).Set("lan", hub.Lan.Brief(c) ?? new JObj().Set("enabled", on).Set("state", "off")).Set("persisted", persisted);
+            if (err != null) o.Set("persist_error", err);
+            return o;
         }
 
         /// <summary>

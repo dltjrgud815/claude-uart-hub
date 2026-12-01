@@ -31,6 +31,8 @@ namespace UartHub
         public ControlServer Control { get; }
         public TelnetServer Telnet { get; }
         public SpoolWatcher Spool { get; }
+        /// <summary>USB-LAN 직결 통로(/connect-uart COMx lan, Lan.cs).</summary>
+        public LanManager Lan { get; }
         public static string Version => BuildInfo.Version;
 
         /// <summary>
@@ -62,6 +64,7 @@ namespace UartHub
             Control = new ControlServer(this);
             Telnet = new TelnetServer(this);         // CableAttached 구독 순서: 추적기(위) 다음 → 접속 클라이언트 수를 추적기에 바로 반영
             Spool = new SpoolWatcher(this);
+            Lan = new LanManager(this);
         }
 
         /// <summary>ls·status·.status 에 보이는 케이블 상태(§3.7). attached 인데 telnet bind 가 실패했으면 bind_failed(기록은 계속).</summary>
@@ -261,6 +264,7 @@ namespace UartHub
             Cables.Start();
             Control.Start();
             Spool.Start();
+            Lan.Start();
         }
 
         public void Stop()
@@ -273,6 +277,7 @@ namespace UartHub
                 ps = pumps.Values.ToList();
                 pumps.Clear();
             }
+            Lan.Stop();
             Control.Stop();
             Spool.Stop();
             Telnet.Stop();

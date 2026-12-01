@@ -10,6 +10,7 @@
 //         | events [<port>] [--since …] [--kind …] [--follow] · aging <port> [--since …](X6 — 코어에 묻지 않고 <log_root>\events 를 읽기만, Cli.Events.cs)
 //         | session start <c> [이름] · session stop <c> · session status [--json](부록 C.12 — 코어가 세션을 바꾸고 읽는다. COM 을 열고 닫지 않아 Claude 가 불러도 된다)
 //         | session summary <c> [--since …](= aging, 이전 이름 aging 도 그대로)
+//         | fw <c> <file> [--check](펌웨어 넣기 — 제품 프로필 fw 규칙의 cfg 대조, LAN 이 켜져 있으면 FTP·아니면 USB(usb_update), 트레이 확인 창(cables.<id>.fw_auto 면 생략), Cli.Fw.cs)
 //   hub 명령: 코어(제어 포트)가 감독 요청 스풀로 넘긴다. 코어에 닿지 못하면 이 CLI 가 직접 <허브 폴더>\sup\req 에 요청을 쓰고 감독의 응답을 기다린다.
 //   connect·disconnect(X5 부록 B): 사람이 부르는 명령(/connect-uart·/disconnect-uart skill). 감독 요청 스풀 {"verb":"connect","args":["COMx"]}로 감독
 //     (트레이 프로세스 — 확인 창·점유 세션 끊기·터미널)에 넘기고 응답(최대 175초)을 찍는다. 감독이 없으면 C-9 조건에서 창 없이 sup 을 띄우고 기다린다.
@@ -146,6 +147,8 @@ namespace UartHub
             argv = SummaryAlias(argv);                // 부록 C.12: session summary <c> … = aging <c> …
             var pe = ControlServer.ParseArgs(argv, out _, EventsFlags, EventsValued);
             var pa = pe != null && (Eq(pe.Cmd, "events") || Eq(pe.Cmd, "aging")) ? pe : ControlServer.ParseArgs(argv, out _);
+            var pf = ControlServer.ParseArgs(argv, out _, FwFlags, null);   // fw 만 --check 를 받는다(Cli.Fw.cs)
+            if (pf != null && Eq(pf.Cmd, "fw")) pa = pf;
             string cmd = pa?.Cmd;
             // C-4: 케이블 판정은 사람이 트레이에서만 한다(Claude 가 대신 답하지 않게 — 클라이언트 쪽 제한, 코어로 보내지 않음)
             if (Eq(cmd, "cable")) throw QuitTool(106, L.T("cable 은 트레이에서만(새 케이블 확인 창·트레이 '케이블 설정') — CLI 는 케이블 판정을 보내지 않음", "cable is tray-only (new-cable prompt window, tray 'cable settings') — the CLI does not send cable decisions"));
@@ -179,8 +182,16 @@ namespace UartHub
                 else throw QuitTool(103, L.T("토큰 파일 없음(" + tokenPath + ") — 허브가 설치·실행 중인지 확인", "Token file missing (" + tokenPath + ") — check that the hub is installed and running"));
             }
 
+            // fw: 코어 명령 여러 개 + Windows 드라이브 복사 + 트레이 확인 창을 이 CLI 가 이어서 한다(Cli.Fw.cs)
+            if (Eq(cmd, "fw"))
+            {
+                string ft = HubFiles.ReadShared(tokenPath);
+                if (ft == null) throw QuitTool(103, L.T("토큰 파일을 읽지 못함(" + tokenPath + ")", "Could not read the token file (" + tokenPath + ")"));
+                return FwCmd(pa, port, Encoding.UTF8.GetBytes(ft.Trim()));
+            }
+
             // ---- 요청(hub 명령은 코어가 없으면 감독에게 직접)
-            string notHub = L.T("127.0.0.1:" + port + " 의 상대가 허브가 아님(다른 프로그램이 포트를 쓰는 중일 수 있음 — hub.log 의 control bind 실패·config.json control_port 확인)", "The peer at 127.0.0.1:" + port + " is not the hub (another program may be using the port — check the control bind failure in hub.log and control_port in config.json)");
+            string notHub =L.T("127.0.0.1:" + port + " 의 상대가 허브가 아님(다른 프로그램이 포트를 쓰는 중일 수 있음 — hub.log 의 control bind 실패·config.json control_port 확인)", "The peer at 127.0.0.1:" + port + " is not the hub (another program may be using the port — check the control bind failure in hub.log and control_port in config.json)");
             if (line == null)
             {
                 string tokenText = HubFiles.ReadShared(tokenPath);
@@ -432,15 +443,19 @@ namespace UartHub
         {
             var pos = pa.Pos;
             var other = pa.Flags.Where(f => f != "--json").Concat(pa.Values.Keys).ToList();
-            if (other.Count > 0) throw QuitTool(106, verb + L.T(": 쓸 수 없는 옵션 " + string.Join(" ", other) + " — connect [COMx [baud]] | disconnect COMx [--json]", ": unsupported option " + string.Join(" ", other) + " — connect [COMx [baud]] | disconnect COMx [--json]"));
-            if (pos.Count > (verb == "connect" ? 2 : 1) || (verb == "disconnect" && pos.Count != 1)) throw QuitTool(106, L.T("사용: connect [COMx [baud]] | disconnect COMx [--json]", "Usage: connect [COMx [baud]] | disconnect COMx [--json]"));
+            string usage = L.T("사용: connect [COMx [baud] [lan|nolan]] | disconnect COMx [--json]", "Usage: connect [COMx [baud] [lan|nolan]] | disconnect COMx [--json]");
+            if (other.Count > 0) throw QuitTool(106, verb + L.T(": 쓸 수 없는 옵션 " + string.Join(" ", other) + " — ", ": unsupported option " + string.Join(" ", other) + " — ") + usage);
+            if (pos.Count > (verb == "connect" ? 3 : 1) || (verb == "disconnect" && pos.Count != 1)) throw QuitTool(106, usage);
             string com = pos.Count >= 1 ? pos[0].Trim().ToUpperInvariant() : null;
             if (com != null && !Regex.IsMatch(com, @"^COM\d+$")) throw QuitTool(106, verb + L.T(": COM 이름이 아님 '" + pos[0] + "' (예: COM8)", ": not a COM name '" + pos[0] + "' (e.g. COM8)"));
-            string baud = null;
-            if (pos.Count == 2)
+            string baud = null, lan = null;
+            foreach (var t0 in pos.Skip(1))
             {
-                if (!int.TryParse(pos[1].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int b) || !Config.IsStandardBaud(b))
-                    throw QuitTool(106, L.T("baud 는 " + Config.StandardBaudText + " 중 하나: '" + pos[1] + "'", "baud must be one of " + Config.StandardBaudText + ": '" + pos[1] + "'"));
+                string t = t0.Trim();
+                if (Eq(t, "lan") || Eq(t, "nolan")) { if (lan != null) throw QuitTool(106, usage); lan = t.ToLowerInvariant(); continue; }
+                if (baud != null) throw QuitTool(106, usage);
+                if (!int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out int b) || !Config.IsStandardBaud(b))
+                    throw QuitTool(106, L.T("baud 는 " + Config.StandardBaudText + " 중 하나: '" + t0 + "'", "baud must be one of " + Config.StandardBaudText + ": '" + t0 + "'"));
                 baud = b.ToString(CultureInfo.InvariantCulture);
             }
             EnsureSupervisor();
@@ -449,7 +464,7 @@ namespace UartHub
             string id = "cli-" + pid + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             string req = Path.Combine(reqDir, id + ".json"), tmp = req + ".tmp" + pid, resp = Path.Combine(respDir, id + ".json");
             var body = new JObj().Set("id", id).Set("verb", verb).Set("from", "cli").Set("pid", (long)pid)
-                .Set("args", com == null ? new string[0] : baud == null ? new[] { com } : new[] { com, baud });
+                .Set("args", com == null ? new string[0] : new[] { com, baud, lan }.Where(x => x != null).ToArray());
             File.WriteAllText(tmp, body.ToString(), Utf8);
             connectCancel = Path.Combine(reqDir, id + ".cancel");
             File.Move(tmp, req, true);

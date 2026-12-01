@@ -188,10 +188,10 @@ namespace UartHub
         public static bool IsActive(string com) { lock (active) return com != null && active.Contains(com); }
 
         // ================================================================== 진입점
-        public JObj Connect(string com, string from, int baud = 0)
+        public JObj Connect(string com, string from, int baud = 0, bool? lan = null)
         {
             if (baud != 0 && !Config.IsStandardBaud(baud)) return Err(106, "rejected", L.T("baud 는 " + Config.StandardBaudText + " 중 하나: " + baud, "baud must be one of " + Config.StandardBaudText + ": " + baud)).Set("com", com).Set("allowed_bauds", Config.StandardBauds.Select(x => (long)x));
-            return Exclusive(com, c => DoConnect(c, from, baud));
+            return Exclusive(com, c => DoConnect(c, from, baud, lan));
         }
         public JObj Disconnect(string com, string from) => Exclusive(com, c => DoDisconnect(c, from));
 
@@ -277,7 +277,7 @@ namespace UartHub
             => rows.Where(r => r.Com != null && r.Status != "detached").Select(r => new JObj().Set("com", r.Com).Set("status", r.Status).Set("port", (long)r.Port).Set("board", r.Board));
 
         // ================================================================== connect
-        JObj DoConnect(string com, string from, int baud)
+        JObj DoConnect(string com, string from, int baud, bool? lan = null)
         {
             log(L.T("connect " + com + (baud > 0 ? " " + baud : "") + " 시작(" + from + ")", "connect " + com + (baud > 0 ? " " + baud : "") + " started (" + from + ")"));
             ComHolder closed = null;
@@ -364,6 +364,12 @@ namespace UartHub
             if (now.Status == "bind_failed") o.Set("note", L.T("연결됨 — 그러나 telnet 포트 " + now.Port + " 를 열지 못함(bind_failed, 다른 프로그램이 그 포트를 씀) — 터미널이 붙지 않을 수 있음", "Connected — but telnet port " + now.Port + " could not be opened (bind_failed, another program is using it) — the terminal may not attach"));
             if (term == "none") o.Set("terminal_note", L.T("터미널(TeraTerm·PuTTY·MobaXterm)을 찾지 못함 — 127.0.0.1:" + now.Port + " 로 telnet 접속", "No terminal program (TeraTerm, PuTTY, MobaXterm) found — connect with telnet to 127.0.0.1:" + now.Port));
             if (rx == 0) o.Set("hint", "no_output").Set("message", L.T("보드 출력이 아직 없습니다 — 전원·배선 확인 뒤 터미널에서 Enter", "No board output yet — check power and wiring, then press Enter in the terminal"));
+            if (lan.HasValue)
+            {
+                // USB-LAN 통로 등록(저장)·해제 — 연결은 이미 됐으므로 실패해도 connect 는 ok, lan_error 로 알린다
+                var (lc, le) = Cable("lan", now.Cable, lan.Value ? "on" : "off");
+                if (lc == 0) o.Set("lan", lan.Value ? "on" : "off"); else o.Set("lan_error", le);
+            }
             return Fin(o);
         }
 

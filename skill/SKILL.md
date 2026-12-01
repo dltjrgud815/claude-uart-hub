@@ -1,6 +1,6 @@
 ---
 name: uart
-description: 보드 UART 시리얼 콘솔을 UART 허브(Windows 트레이에 상주하며 TeraTerm·PuTTY 같은 사람 터미널과 같은 콘솔을 공유)로 다룬다. 보드에서 명령을 실행하고 출력과 종료코드를 받을 때(run), 보드를 재부팅하고 부팅이 끝날 때까지 기다릴 때(reboot·wait), 케이블·보드 상태를 볼 때(ls·status·probe), 콘솔 로그 파일 위치나 최근 줄이 필요할 때(logpath·log) 사용. "EVB-A1 보드에서 uname 해줘", "보드 재부팅하고 부팅 끝나면 알려줘", "UART 콘솔 로그 봐 줘", "7002 보드에 명령 쳐 줘", "COM5 보드 상태 확인해 줘" 같은 요청. 에이징 세션을 시작·끝내고(session start·stop — 이름을 붙인 폴더에 콘솔 로그·이벤트·요약) 기록 중인지 볼 때(session status), 세션 중 panic·앱 오류를 지켜보거나(events --follow) 결과를 정리할 때(session summary)도 — "7001 에이징 시작해줘, 이름은 야간", "7001 에이징 끝내고 정리해줘", "지금 에이징 기록 중이야?", "에이징 걸고 panic 나면 알려줘", "어젯밤 에이징 결과 정리해줘".
+description: 보드 UART 시리얼 콘솔을 UART 허브(Windows 트레이에 상주하며 TeraTerm·PuTTY 같은 사람 터미널과 같은 콘솔을 공유)로 다룬다. 보드에서 명령을 실행하고 출력과 종료코드를 받을 때(run), 보드를 재부팅하고 부팅이 끝날 때까지 기다릴 때(reboot·wait), 케이블·보드 상태를 볼 때(ls·status·probe), 콘솔 로그 파일 위치나 최근 줄이 필요할 때(logpath·log) 사용. "EVB-A1 보드에서 uname 해줘", "보드 재부팅하고 부팅 끝나면 알려줘", "UART 콘솔 로그 봐 줘", "7002 보드에 명령 쳐 줘", "COM5 보드 상태 확인해 줘" 같은 요청. 에이징 세션을 시작·끝내고(session start·stop — 이름을 붙인 폴더에 콘솔 로그·이벤트·요약) 기록 중인지 볼 때(session status), 세션 중 panic·앱 오류를 지켜보거나(events --follow) 결과를 정리할 때(session summary)도 — "7001 에이징 시작해줘, 이름은 야간", "7001 에이징 끝내고 정리해줘", "지금 에이징 기록 중이야?", "에이징 걸고 panic 나면 알려줘", "어젯밤 에이징 결과 정리해줘". 펌웨어 파일을 보드에 넣어 업데이트할 때(fw — 제품 프로필 fw 규칙의 빌드 구성(cfg)이 맞는 릴리스만, LAN 통로가 켜져 있으면 FTP·아니면 USB 케이블, 화면 확인 창을 사람이 누르거나 사용자가 그 케이블을 fw_auto 로 정해 둠) — "이 .dat 7002 에 올려줘", "FW 업데이트해줘", "고친 거 빌드해서 7002 에 구워 보고 확인해".
 ---
 
 # UART 허브 — 보드 콘솔 사용 규칙
@@ -33,6 +33,8 @@ $U ls --json
 | "에이징 기록 중이야?" | `$U session status --json` | ⑧ |
 | "에이징 (지금까지) 결과 정리해줘" | `$U session summary 7001 --json` — **세션은 끝내지 않는다** | ⑤ |
 | "에이징 끝내고 정리해줘" | `$U session stop 7001 --json` | ⑦ |
+| "LAN 연결됐어?" · "7002 LAN 상태" | `$U lan 7002 --json` | ⑩ `lan.state`·`ip`·`error_text` |
+| "이 FW 7002 에 올려줘"(파일을 사용자가 정함) · "빌드해서 구워 보고 확인해" | 먼저 `$U fw 7002 <파일> --check --json`, 통과하면 `$U fw 7002 <파일> --json` 을 **Bash `run_in_background`** 로 | ⑨ |
 | "허브 영어로 바꿔줘" · "허브 한국어로" | `$U hub language en --json` (`ko`·`auto` = Windows 표시 언어) — 언어가 바뀌면 허브를 다시 켜 열린 터미널이 끊긴다 | `action`(`restarting`·`applied`·`unchanged`) |
 
 ## 반드시 지킬 것
@@ -68,7 +70,12 @@ $U ls --json
 | `interrupted` | 101 | 사람이 실행 중 Ctrl-C, 또는 `send` 조각 사이에 사람이 입력 — 재시도 금지, 보고 |
 | `no_cable` | 102 | 케이블 없음·분리됨, 또는 `blocked_reason` `pending`(새 케이블 확인 대기)·`released`(트레이에서 제외)·`ignored`(설정 파일이 제외) — 규칙 7 |
 | `hub_down` | 103 | 허브에 닿지 못함 — 규칙 8. `상대가 허브가 아님` 이면 제어 포트를 다른 프로그램이 쓰는 것(재시도해도 같음, 보고) |
-| `md5_mismatch` | 104 | push 검증 실패(아직 없는 기능) |
+| `cfg_mismatch` | 106 | `fw` 의 빌드 구성(파일 옆 구성 파일 — 프로필 `fw.cfg_file_re`)이 그 보드 것과 다름 — **굽지 않았다.** 다른 구성의 FW 는 로더 단계에서 멈춰 콘솔로 못 살린다. 다른 파일로 바꾸거나 우회하지 말고 `error` 를 보고 |
+| `lan_down` | 100 | `fw` 를 LAN 으로 보내려는데 LAN 통로가 90초 안에 안 올라옴 — 아무것도 바꾸지 않음. `error` 를 보고 |
+| `transfer_failed` | 100 | `fw` FTP 전송이 끊김 — 트리거를 놓지 않았다(받던 파일은 지움). 보고 |
+| `md5_mismatch` | 104 | `fw` 의 PC·보드 md5 가 다름 — 보드에는 트리거를 놓지 않았다(작업 폴더는 지움). 보고 |
+| `not_applied` | 100 | `fw` 업데이트 재부팅 뒤에도 파일이 남음 — 업데이트되지 않았다(파일은 트리거가 아닌 이름으로 옮김). 보고 |
+| `cancelled` | 106 | `fw` 확인 창에서 사람이 취소했거나 2분 안에 답하지 않음 — 아무것도 바꾸지 않음. 다시 하지 말고 보고 |
 | `ambiguous` | 105 | 대상이 여러 개 — `candidates` 의 포트로 다시 |
 | `rejected` | 106 | 거부(인자 오류·빈 명령·제어문자·`--inline` 위반·아직 없는 명령·`cable`) |
 | `since_expired` | 106 | `--since` 가 링 버퍼 밖이거나 허브가 다시 시작됨 — `log`/`logpath` 로 파일에서 읽는다 |
@@ -238,6 +245,53 @@ $U session summary 7002 --since 24h --json
   (로더 표시·init·앱 시작)을 세어 확인하고, 다르면 사용자에게 그 줄과 함께 "제품 프로필(`UartHub.profile.json`)이나 config 의 `loader_marker_re`·`boot_re` 를 그 보드에 맞춰야 한다"고 알린다.
 - 정리하는 동안에도 보드로는 보내지 않는다(읽기만).
 
+## FW 업데이트 — `fw` (펌웨어 넣기)
+
+```bash
+$U fw 7002 <파일> --check --json   # 점검만: 규칙·잠금·파일 이름·md5·빌드 구성(cfg)·경로(lan|usb)·보드 버전·여유 공간·트리거 위치에 남은 FW. 보드에 쓰지 않고 재부팅하지 않는다
+$U fw 7002 <파일> --json           # 실제 업데이트(LAN 1~2분, USB 수 분). Bash run_in_background 로 돌리고 끝 알림을 받는다
+```
+
+- **빌드 구성 대조**: 파일과 같은 폴더의 구성 파일(제품 프로필 `fw.cfg_file_re` 에 맞는 이름 — 빌드가 함께 남긴다)이 말하는 구성이 그 보드의 구성(케이블 `fw_cfg`, 없으면 프로필 `fw.cfg`)과 같아야 굽는다.
+  펌웨어 파일만 다른 폴더로 옮기면 구성을 알 수 없어 106 — 빌드 결과(릴리스) 폴더 안의 파일을 그대로 준다.
+- **경로**: 그 케이블에 LAN 통로(`/connect-uart COMx lan`)가 켜져 있으면 FTP(보드 inbox) → 보드 md5 → 트리거 위치, 업데이트 재부팅 동안 LAN 통로를 끄고 끝나면 다시 켠다(`lan_after`).
+  꺼져 있으면 USB 케이블 경로(재부팅하며 가로채기·USB 저장장치 — 제품 프로필 `usb_update` 규칙이 있는 보드만).
+- **확인 창**: 기본은 화면 확인 창을 사람이 눌러야 진행. 사용자가 그 케이블을 `cables.<id>.fw_auto: true` 로 정해 두었으면 창 없이 진행한다(결과 `auto:true`).
+
+### ⑨ "이 FW 를 7002 에 올려줘" · "빌드해서 구워 보고 확인해"
+
+1. **파일**: 사용자가 정한 파일, 또는 이 작업에서 Claude 가 사용자 요청대로 직접 빌드한 릴리스 폴더의 `.dat`. 파일 경로를 짐작하거나 다른 빌드로 바꾸지 않는다. 같은 폴더의 다른 파일을 함께 넣지 않는다 — `fw` 는 파일 하나만 넣는다.
+2. 에이징 중인 포트·`fw_lock` 케이블이면 허브가 106 으로 거절한다. 우회하지 말고 그대로 보고한다.
+3. `--check` 로 먼저 점검한다(`cfg`·`route`·보드 버전·md5 를 사용자에게 보여 준다). 106 이면 `error`(규칙 없음·이름 규칙·구성 다름·여유 공간·남은 FW 파일 등)를 그대로 보고한다. **`cfg_mismatch` 는 절대 우회하지 않는다**(다른 폴더로 옮기기·구성 파일 만들기·`fw_cfg` 바꾸기 모두 금지).
+4. 실제 실행 전에: `--check` 결과의 `auto` 가 false 면 사용자에게 **"화면에 확인 창이 뜹니다 — [업데이트]를 눌러야 진행합니다. 끝날 때까지 보드 전원을 끄지 마세요."** 라고 알린다(창은 사람만 누른다).
+   `auto` 가 true 면 확인 없이 진행해도 된다 — 무엇을 굽는지(파일·`cfg`·포트) 한 줄로 알리고 시작한다.
+5. 실행은 Bash `run_in_background`. 진행은 stderr 의 `uart fw:` 줄로 나온다. 끝나면 `version_before`·`version_after`·`version_changed`·`route`·`transfer_mbps`·`elapsed_s`(LAN 이면 `lan_after`)를 보고한다.
+6. 실패하면 `failed_step` 과 `error` 를 보고한다. 같은 명령을 바로 되풀이하지 않는다. `failed_step` 이 `update` 이고 셸이 돌아오지 않았다면 **전원을 건드리기 전에** 콘솔(`log --tail`)을 보여 주고 사용자에게 판단을 맡긴다.
+   - `place` 를 지난 뒤(파일을 트리거 위치에 놓은 뒤) 끊기면 다음 재부팅이 업데이트한다는 것을 알린다.
+7. 굽고 나서 확인(개발 루프): 업데이트가 끝나면 새 버전(`version_after`)이 이번 빌드인지 보고, 사용자가 말한 확인(로그·동작)을 `run`·`log` 로 한다.
+- `fw` 는 제품 프로필의 `fw` 규칙이 있는 보드에서만 된다(없으면 106). 보드에서 칠 명령은 프로필에서 오고, 허브는 사람 우선 규칙대로 보낸다(사람이 치고 있으면 101 로 멈춤).
+- `fw_auto`·`fw_cfg`·`fw_lock`(config.json `cables.<id>`)은 사용자가 정한다. Claude 는 사용자가 그 케이블과 값을 콕 집어 시켰을 때만 바꾼다.
+
+## LAN 통로 — `lan` (USB-LAN 직결)
+
+보드 USB 포트의 USB-LAN 어댑터를 랜선으로 PC 와 이은 구성이다. 사용자가 `/connect-uart COMx lan` 으로 등록하면 허브가 부팅마다 UART 로 LAN 을 올리고 보드 FTP(보드 IP 에만, inbox 폴더 안으로만)를 띄운다.
+보드 IP 는 `169.254.70.<포트-7000>`(7002 → `169.254.70.2`), PC 쪽은 Windows 자동 주소(169.254.x.y) 그대로라 설정이 필요 없다. WSL 에서도 그 IP 로 닿는다.
+
+```bash
+$U lan 7002 --json        # 상태: lan.{enabled, state(up|starting|waiting|failed|lost|off|skipped_aging), ip, link_mbps, error, error_text, next_try_s, since_s}
+$U lan 7002 up --json     # 이번 허브 실행 동안 켜고 바로 올리기(사용자가 시켰을 때만)
+$U lan 7002 down --json   # 끄고 보드에서 FTP·인터페이스·5V 를 내린다(사용자가 시켰을 때만)
+```
+
+### ⑩ "LAN 연결됐어?" · "LAN 안 돼"
+1. `$U lan <포트> --json` 의 `lan.state` 를 본다. `up` 이면 `ip`·`link_mbps` 를 알린다.
+2. `waiting` 은 부팅 직후(앱 초기화 구간)나 사람이 콘솔을 쓰는 중 — `next_try_s` 뒤 허브가 다시 한다. 기다리라고 알린다.
+3. `failed` 면 `error_text` 를 그대로 알린다. `ext_vbus`(외부 5V)는 **보드 USB 가 PC 에 USB 케이블로 꽂혀 있다는 뜻일 수 있다 — 허브는 5V 를 켜지 않았다.** 케이블 구성을 사용자에게 확인한다.
+   `no_carrier` 는 랜선·PC 쪽 어댑터, `pc_unreachable` 은 PC 쪽 어댑터(허브 밑에 꽂으면 전송이 끊기는 사례가 있다 — PC 본체 포트에 꽂기).
+4. `lan` 필드가 없으면 등록되지 않은 케이블이다 — 사용자에게 `/connect-uart COMx lan` 을 부탁한다(스스로 `lan up` 하지 않는다).
+- LAN 을 켠 채 보드 USB 를 PC USB 케이블로 바꿔 꽂으면 두 5V 가 부딪친다 — 바꾸기 전에 `lan down` 이나 재부팅이 필요하다고 사용자에게 알린다.
+- 에이징 세션 중에는 허브가 LAN 을 자동으로 올리지 않는다(`skipped_aging`). 올리기 run 은 `.log` 에 `>>> [hub-lan …]` 으로 남는다.
+
 ## 경로 표기
 
 로그 경로 필드(`log`·`raw`·`idx`·`context`, `logpath` 출력, `hub status` 의 폴더, `events_dir`·`events_file`)는 부른 환경에 맞춰 나온다. 그대로 그 환경의 명령(`tail`, `grep`, Read)에 쓴다.
@@ -260,6 +314,7 @@ $U status 7002 --json                  # state·blocked_reason·last_lines
 - `--force`(프롬프트 조건을 건너뜀), `--clear-line`(사람이 친 줄을 지움), `probe --user-ok` 는 사용자가 명시적으로 지시했을 때만.
 - 같은 COM 을 다른 프로그램(시리얼 터미널, 직접 만든 스크립트)으로 여는 것 — 허브가 잡고 있다. 허브 없이 COM 을 써야 하면 사용자가 `/disconnect-uart COMx` 한다.
 - 로그 폴더의 spool 파일(`live/*.tx`)에 쓰는 것 — 쓰지 않는다. 원시 바이트가 필요하면 `send` 를 쓴다(사람 우선 규칙이 같이 적용된다).
+- `$U fw … ` 를 사용자가 시키지 않았는데(파일을 정해 주거나 "빌드해서 구워 봐"처럼 굽기를 맡긴 경우만). 확인 창에 대신 답하려는 시도(창 자동 클릭·스크립트)도 금지. `cfg_mismatch` 우회 금지.
 - `$U cable …`·`$U hub stop`·`$U hub start` 를 사용자 지시 없이. `$U connect`·`$U disconnect` 는 사용자 지시가 있어도 부르지 않는다 — 사용자에게 `/connect-uart COMx`·`/disconnect-uart COMx` 를 직접 입력해 달라고 한다.
 
 ## 알아 둘 것
@@ -267,4 +322,4 @@ $U status 7002 --json                  # state·blocked_reason·last_lines
 - 케이블을 뽑았다 꽂으면 허브가 그 콘솔의 다음 입력 앞에 `^E^U`(줄 끝으로·줄 지우기)를 붙인다(분리 때 셸 줄 편집 중이었을 때만, 로그에 `>>> [hub-clear]`). 탈착 잡음이 셸 줄에 `??????` 로 남아 Enter 때 엉뚱한 명령이 실행되는 것을 막는다. 사용자가 "Enter 쳤더니 이상한 명령이 실행됐다"고 하면 이 원인을 알려 준다.
 - 케이블 재연결·허브 재시작 뒤에는 상태가 `UNKNOWN` 이다 → `$U status <포트> --json` 확인 뒤, 필요하면 사용자 동의를 받아 `$U probe <포트> --user-ok --json`.
 - COM 놓아주기·다시 잡기는 사용자의 `/disconnect-uart`·`/connect-uart` 다(Claude 용 `release`/`grab` 은 없다).
-- 아직 없는 기능(쓰면 106 이거나 명령이 없음): `push`(파일 전송), `uboot`(U-Boot 진입), `term`.
+- 아직 없는 기능(쓰면 106 이거나 명령이 없음): `push`(파일 전송), `uboot`(U-Boot 진입), `term`. 펌웨어 파일 넣기는 `fw`(⑨)를 쓴다.

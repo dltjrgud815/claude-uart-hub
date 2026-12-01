@@ -22,7 +22,19 @@ namespace UartHub
         public bool ModeSet;              // config.json 에 "mode" 키가 실제로 있음(C-3: alias 만 적은 항목은 모드 명시가 아님)
         public int Baud = 115200;
         public bool ReplugClear = true;   // 재연결 줄 지우기(§3.3). 셸이 아닌 장치로 옮겨 꽂는 케이블은 false
+        public bool FwLock;               // true 면 `uart fw` 가 이 케이블의 보드에 펌웨어를 넣지 않는다(에이징·공용 보드 보호)
+        public bool FwAuto;               // true 면 `uart fw` 가 확인 창 없이 진행한다(사람이 이 케이블을 자동 굽기용으로 정함). fw_lock 이 우선
+        public string FwCfg;              // 이 케이블 보드의 빌드 구성(cfg_…) — 제품 프로필 fw.cfg 대신 쓴다(같은 보드 이름에 구성이 여럿일 때). 없으면 null
         public EventsConfig Events;       // 케이블별 사건 패턴 덧붙임(X6 부록 C.2, cables.<id>.events — 최상위 events 와 같은 모양). 없으면 null
+        public LanConfig Lan;             // USB-LAN 직결 통로(`/connect-uart COMx lan`). 없으면 null(안 씀)
+    }
+
+    /// <summary>cables.&lt;id&gt;.lan: true|false 또는 {"enabled": bool, "ip": "auto"|"169.254.x.y", "during_aging": bool}.</summary>
+    public sealed class LanConfig
+    {
+        public bool Enabled;
+        public string Ip = "auto";        // auto = 169.254.70.<포트-7000>
+        public bool DuringAging;          // 에이징 세션 중에도 자동으로 올린다(기본 false)
     }
 
     /// <summary>사건 종류 하나의 패턴 조정(X6 부록 C.2): off = true(그 종류 기본 패턴 전부 끔) 또는 끌 기본 패턴 문자열 목록, add = 더할 정규식.</summary>
@@ -301,6 +313,19 @@ namespace UartHub
                                 case "replug_clear":
                                     if (f.Value.ValueKind == JsonValueKind.True || f.Value.ValueKind == JsonValueKind.False) cc.ReplugClear = f.Value.GetBoolean();
                                     else errs.Add(L.T("cables." + c.Name + ".replug_clear 는 true/false", "cables." + c.Name + ".replug_clear must be true/false"));
+                                    break;
+                                case "lan": cc.Lan = ParseLan(f.Value, "cables." + c.Name + ".lan", errs); break;
+                                case "fw_lock":
+                                    if (f.Value.ValueKind == JsonValueKind.True || f.Value.ValueKind == JsonValueKind.False) cc.FwLock = f.Value.GetBoolean();
+                                    else errs.Add(L.T("cables." + c.Name + ".fw_lock 는 true/false", "cables." + c.Name + ".fw_lock must be true/false"));
+                                    break;
+                                case "fw_auto":
+                                    if (f.Value.ValueKind == JsonValueKind.True || f.Value.ValueKind == JsonValueKind.False) cc.FwAuto = f.Value.GetBoolean();
+                                    else errs.Add(L.T("cables." + c.Name + ".fw_auto 는 true/false", "cables." + c.Name + ".fw_auto must be true/false"));
+                                    break;
+                                case "fw_cfg":
+                                    if (f.Value.ValueKind == JsonValueKind.String && ProductProfile.CfgName.IsMatch(f.Value.GetString())) cc.FwCfg = f.Value.GetString();
+                                    else errs.Add(L.T("cables." + c.Name + ".fw_cfg 는 cfg_ 로 시작하는 영문·숫자·_ 이름", "cables." + c.Name + ".fw_cfg must be a name starting with cfg_ (letters, digits, _)"));
                                     break;
                                 case "events": cc.Events = ParseEvents(f.Value, "cables." + c.Name + ".events", errs, false); break;
                                 default: errs.Add(L.T("cables." + c.Name + ": 알 수 없는 키 '" + f.Name + "'", "cables." + c.Name + ": unknown key '" + f.Name + "'")); break;
@@ -737,6 +762,47 @@ namespace UartHub
             return (bom ? "﻿" : "") + n;
         }
 
+        // ------------------------------------------------------------------ 케이블 LAN(/connect-uart COMx lan)
+        /// <summary>링크로컬 169.254.1.0 ~ 169.254.254.255 만(첫·끝 /24 는 RFC 3927 예약). 회사망 주소에 FTP 가 열리지 않게.</summary>
+        public static bool IsLinkLocalHost(string ip)
+        {
+            var p = (ip ?? "").Split('.');
+            if (p.Length != 4) return false;
+            var n = new int[4];
+            for (int i = 0; i < 4; i++)
+                if (!int.TryParse(p[i], NumberStyles.None, CultureInfo.InvariantCulture, out n[i]) || n[i] > 255 || p[i].Length > 3 || (p[i].Length > 1 && p[i][0] == '0')) return false;
+            return n[0] == 169 && n[1] == 254 && n[2] >= 1 && n[2] <= 254;
+        }
+
+        static LanConfig ParseLan(JsonElement v, string where, List<string> errs)
+        {
+            if (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) return new LanConfig { Enabled = v.GetBoolean() };
+            if (v.ValueKind != JsonValueKind.Object) { errs.Add(L.T(where + " 는 true/false 또는 객체", where + " must be true/false or an object")); return null; }
+            var l = new LanConfig();
+            foreach (var f in v.EnumerateObject())
+            {
+                switch (f.Name)
+                {
+                    case "enabled":
+                    case "during_aging":
+                        if (f.Value.ValueKind != JsonValueKind.True && f.Value.ValueKind != JsonValueKind.False) { errs.Add(L.T(where + "." + f.Name + " 는 true/false", where + "." + f.Name + " must be true/false")); break; }
+                        if (f.Name == "enabled") l.Enabled = f.Value.GetBoolean(); else l.DuringAging = f.Value.GetBoolean();
+                        break;
+                    case "ip":
+                        string ip = f.Value.ValueKind == JsonValueKind.String ? f.Value.GetString() : null;
+                        if (ip == "auto" || IsLinkLocalHost(ip)) l.Ip = ip;
+                        else errs.Add(L.T(where + ".ip 는 \"auto\" 또는 169.254.1.0~169.254.254.255", where + ".ip must be \"auto\" or 169.254.1.0-169.254.254.255"));
+                        break;
+                    default: errs.Add(L.T(where + ": 알 수 없는 키 '" + f.Name + "'", where + ": unknown key '" + f.Name + "'")); break;
+                }
+            }
+            return l;
+        }
+
+        /// <summary>config.json 텍스트에 cables.&lt;id&gt;.lan = on 을 넣은 새 텍스트(코어의 cable lan 이 쓴다, WithCableBaud 와 같은 방식). lan 이 객체로 적혀 있으면 그대로 둔다(null).</summary>
+        public static string WithCableLan(string text, string cableId, bool on, out string why)
+            => WithCableValue(text, cableId, "lan", on ? "true" : "false", cfg => cfg.CableFor(cableId).Lan?.Enabled == on, out why);
+
         // ------------------------------------------------------------------ 케이블 보오(X5 /connect-uart COMx <baud>)
         /// <summary>connect 가 받는 표준 보오.</summary>
         public static readonly int[] StandardBauds = { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600 };
@@ -750,10 +816,17 @@ namespace UartHub
         /// JSON 이 아니거나, 다시 읽어 다른 값이 하나라도 달라지면 null 과 이유. text 가 비었으면 {"cables": …} 하나만 만든다.
         /// </summary>
         public static string WithCableBaud(string text, string cableId, int baud, out string why)
+            => WithCableValue(text, cableId, "baud", baud.ToString(CultureInfo.InvariantCulture), cfg => cfg.CableFor(cableId).Baud == baud, out why);
+
+        /// <summary>
+        /// cables.&lt;id&gt;.&lt;key&gt; = raw(JSON 스칼라 원문)를 글자로 넣거나 바꾼다(WithCableBaud 의 일반형). 기존 값이 객체·배열이면 그대로 둔다(null).
+        /// check = 다시 읽은 설정에서 그 값이 맞는지.
+        /// </summary>
+        static string WithCableValue(string text, string cableId, string key, string raw, Func<Config, bool> check, out string why)
         {
             why = null;
-            string b = baud.ToString(CultureInfo.InvariantCulture);
-            string entry = Json.Str(cableId) + ": {\"baud\": " + b + "}";
+            string b = raw;
+            string entry = Json.Str(cableId) + ": {" + Json.Str(key) + ": " + b + "}";
             if (string.IsNullOrWhiteSpace(text)) return "{\n  \"cables\": {" + entry + "}\n}\n";
             bool bom = text[0] == '\uFEFF';
             string body = bom ? text.Substring(1) : text;
@@ -791,8 +864,8 @@ namespace UartHub
                             cableEmpty = false;
                             string fn = rd.GetString();
                             rd.Read();
-                            if (fn != "baud" || baudStart >= 0) { rd.Skip(); continue; }
-                            if (rd.TokenType == JsonTokenType.StartObject || rd.TokenType == JsonTokenType.StartArray) { why = L.T("cables." + cn + ".baud 가 숫자가 아님 — 그대로 둠", "cables." + cn + ".baud is not a number — left as is"); return null; }
+                            if (fn != key || baudStart >= 0) { rd.Skip(); continue; }
+                            if (rd.TokenType == JsonTokenType.StartObject || rd.TokenType == JsonTokenType.StartArray) { why = L.T("cables." + cn + "." + key + " 가 객체·배열 — 그대로 둠(직접 고침)", "cables." + cn + "." + key + " is an object or array — left as is (edit it by hand)"); return null; }
                             baudStart = rd.TokenStartIndex;
                             baudEnd = baudStart + (rd.HasValueSequence ? rd.ValueSequence.Length : rd.ValueSpan.Length) + (rd.TokenType == JsonTokenType.String ? 2 : 0);
                         }
@@ -805,7 +878,7 @@ namespace UartHub
             string ins;
             int cut = 0;
             if (baudStart >= 0) { at = (int)baudStart; cut = (int)(baudEnd - baudStart); ins = b; }
-            else if (cableOpen >= 0) { at = (int)cableOpen + 1; ins = cableEmpty ? "\"baud\": " + b : "\"baud\": " + b + ", "; }
+            else if (cableOpen >= 0) { at = (int)cableOpen + 1; ins = cableEmpty ? Json.Str(key) + ": " + b : Json.Str(key) + ": " + b + ", "; }
             else if (cablesOpen >= 0) { at = (int)cablesOpen + 1; ins = cablesEmpty ? entry : entry + ", "; }
             else
             {
@@ -820,11 +893,11 @@ namespace UartHub
             Buffer.BlockCopy(add, 0, nb, at, add.Length);
             Buffer.BlockCopy(u, at + cut, nb, at + add.Length, u.Length - at - cut);
             string n = (bom ? "\uFEFF" : "") + u8.GetString(nb);
-            if (!SameExceptBaud(body, n.TrimStart('\uFEFF'), cableId, baud)) { why = L.T("넣은 뒤 검증 실패(다른 값이 달라짐) — 그대로 둠", "check after the insert failed (another value changed) — left as is"); return null; }
+            if (!SameExceptKey(body, n.TrimStart('\uFEFF'), cableId, key, raw)) { why = L.T("넣은 뒤 검증 실패(다른 값이 달라짐) — 그대로 둠", "check after the insert failed (another value changed) — left as is"); return null; }
             try
             {
                 var cfg = Parse(n.TrimStart('\uFEFF'));
-                if (cfg.CableFor(cableId).Baud != baud) { why = L.T("넣은 뒤 검증 실패(baud 가 다름) — 그대로 둠", "check after the insert failed (baud differs) — left as is"); return null; }
+                if (!check(cfg)) { why = L.T("넣은 뒤 검증 실패(" + key + " 가 다름) — 그대로 둠", "check after the insert failed (" + key + " differs) — left as is"); return null; }
             }
             catch (ConfigException e)
             {
@@ -836,8 +909,8 @@ namespace UartHub
             return n;
         }
 
-        /// <summary>a·b 를 다시 읽어 cables.&lt;id&gt;.baud 만 다른지(b 의 그 값 = baud) 본다 — 최상위 키·다른 케이블·그 케이블의 다른 키는 원문 그대로여야 한다.</summary>
-        static bool SameExceptBaud(string a, string b, string cableId, int baud)
+        /// <summary>a·b 를 다시 읽어 cables.&lt;id&gt;.&lt;key&gt; 만 다른지(b 의 그 값 원문 = raw) 본다 — 최상위 키·다른 케이블·그 케이블의 다른 키는 원문 그대로여야 한다.</summary>
+        static bool SameExceptKey(string a, string b, string cableId, string key, string raw)
         {
             try
             {
@@ -854,9 +927,9 @@ namespace UartHub
                 var oa = ca.Where(p => Target(p.Key)).Select(p => Props(p.Value)).FirstOrDefault() ?? new List<KeyValuePair<string, JsonElement>>();
                 var ob = cb.Where(p => Target(p.Key)).Select(p => Props(p.Value)).FirstOrDefault();
                 if (ob == null) return false;
-                if (!oa.Where(p => p.Key != "baud").Select(p => p.Key + "=" + p.Value.GetRawText()).SequenceEqual(ob.Where(p => p.Key != "baud").Select(p => p.Key + "=" + p.Value.GetRawText()))) return false;
-                var nbv = ob.FirstOrDefault(p => p.Key == "baud");
-                return nbv.Key != null && nbv.Value.ValueKind == JsonValueKind.Number && nbv.Value.GetInt64() == baud;
+                if (!oa.Where(p => p.Key != key).Select(p => p.Key + "=" + p.Value.GetRawText()).SequenceEqual(ob.Where(p => p.Key != key).Select(p => p.Key + "=" + p.Value.GetRawText()))) return false;
+                var nbv = ob.FirstOrDefault(p => p.Key == key);
+                return nbv.Key != null && nbv.Value.GetRawText() == raw;
             }
             catch (Exception) { return false; }
         }

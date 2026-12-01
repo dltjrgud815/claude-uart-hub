@@ -851,7 +851,7 @@ namespace UartHub
 
         /// <summary>
         /// lan &lt;c&gt; [status|up|down]: USB-LAN 통로 상태 / 이번 허브 실행 동안 켜고 바로 올리기 / 끄고 보드에서 내리기(Lan.cs).
-        /// 저장되는 켜기·끄기는 /connect-uart COMx lan|nolan(감독 → cable lan). 보드 규칙(제품 프로필 usb_lan)이 없으면 up 은 106.
+        /// 저장되는 켜기·끄기는 /connect-board COMx · /disconnect-board COMx(감독 → cable lan). 보드 규칙(제품 프로필 usb_lan)이 없으면 up 은 106.
         /// </summary>
         JObj LanCmd(Cable c, Args a)
         {
@@ -872,7 +872,7 @@ namespace UartHub
             return o;
         }
 
-        /// <summary>cable lan &lt;id&gt; on|off(감독의 /connect-uart COMx lan|nolan): 실행 중 값 + config.json cables.&lt;id&gt;.lan 저장(Config.WithCableLan — 다른 키 그대로).</summary>
+        /// <summary>cable lan &lt;id&gt; on|off(감독의 /connect-board COMx · /disconnect-board COMx): 실행 중 값 + config.json cables.&lt;id&gt;.lan 저장(Config.WithCableLan — 다른 키 그대로).</summary>
         JObj CableLanCmd(Cable c, string v)
         {
             if (v != "on" && v != "off") return Reject(c, L.T("cable lan <id> on|off", "cable lan <id> on|off"));

@@ -64,10 +64,10 @@ o="$(run "$H2" remove cccc)"; rc=$?
 o="$(run "$H2" bogus)"; rc=$?
 [[ $rc -eq 2 && "$o" == "err=op bogus" ]] && ok "모르는 op → 2" || ng "op rc=$rc $o"
 
-# ---- X5 extras(connect-uart·disconnect-uart)
+# ---- X5 extras(connect-uart·disconnect-uart·connect-board·disconnect-board)
 xpayload() {   # $1=install_id $2=version
   payload "$1" "$2"
-  for e in connect-uart disconnect-uart; do
+  for e in connect-uart disconnect-uart connect-board disconnect-board; do
     printf '%s/SKILL.md 644 %s\n' "$e" "$(printf -- '---\nname: %s\ndisable-model-invocation: true\n---\n본문\n' "$e" | b64)"
     printf '%s/.uart_hub 644 %s\n' "$e" "$(printf '{"install_id":"%s","version":"%s","exe":"C:\\\\x","env":"wsl"}\n' "$1" "$2" | b64)"
   done
@@ -75,11 +75,11 @@ xpayload() {   # $1=install_id $2=version
 H4="$T/h4"; mkdir -p "$H4/.claude"
 o="$(xpayload xxxx 1 | run "$H4" write)"; rc=$?
 k="$H4/.claude/skills"
-[[ $rc -eq 0 && "$o" == *ok=installed* && "$o" == *"extras=connect-uart:installed,disconnect-uart:installed"* ]] && ok "write extras: 넣음(extras= 줄)" || ng "write extras rc=$rc $o"
+[[ $rc -eq 0 && "$o" == *ok=installed* && "$o" == *"extras=connect-uart:installed,disconnect-uart:installed,connect-board:installed,disconnect-board:installed"* ]] && ok "write extras: 넣음(extras= 줄)" || ng "write extras rc=$rc $o"
 [[ -f "$k/connect-uart/SKILL.md" && -f "$k/connect-uart/.uart_hub" && -f "$k/disconnect-uart/SKILL.md" && "$(stat -c %a "$k/connect-uart/SKILL.md")" == 644 ]] \
   && grep -q 'disable-model-invocation: true' "$k/connect-uart/SKILL.md" && [[ -z "$(ls -A "$k/connect-uart" | grep uart_hub_new_)" ]] && ok "write extras: 두 폴더에 SKILL.md·.uart_hub(644), 임시 파일 없음" || ng "extras 파일 $(ls -la "$k"/*-uart 2>&1 | tr '\n' ' ')"
 o="$(xpayload xxxx 2 | run "$H4" write)"; rc=$?
-[[ $rc -eq 0 && "$o" == *"extras=connect-uart:updated,disconnect-uart:updated"* ]] && grep -q '"version":"2"' "$k/disconnect-uart/.uart_hub" && ok "write extras: 갱신 updated, 표시 버전 2" || ng "extras update rc=$rc $o"
+[[ $rc -eq 0 && "$o" == *"extras=connect-uart:updated,disconnect-uart:updated,connect-board:updated,disconnect-board:updated"* ]] && grep -q '"version":"2"' "$k/disconnect-uart/.uart_hub" && ok "write extras: 갱신 updated, 표시 버전 2" || ng "extras update rc=$rc $o"
 H5="$T/h5"; mkdir -p "$H5/.claude/skills/connect-uart"; echo mine > "$H5/.claude/skills/connect-uart/SKILL.md"
 o="$(xpayload yyyy 1 | run "$H5" write)"; rc=$?
 [[ $rc -eq 0 && "$o" == *ok=installed* && "$o" == *"connect-uart:skipped"* && "$o" == *"disconnect-uart:installed"* && "$(cat "$H5/.claude/skills/connect-uart/SKILL.md")" == mine && ! -e "$H5/.claude/skills/connect-uart/.uart_hub" ]] \
@@ -87,7 +87,7 @@ o="$(xpayload yyyy 1 | run "$H5" write)"; rc=$?
 o="$(run "$H4" remove zzzz)"; rc=$?
 [[ $rc -eq 9 && "$o" == err=other_install && -f "$k/connect-uart/SKILL.md" ]] && ok "remove extras: 다른 install_id → 9, extras 그대로" || ng "remove extras other rc=$rc $o"
 o="$(run "$H4" remove xxxx)"; rc=$?
-[[ $rc -eq 0 && "$o" == *ok=removed* && "$o" == *"extras_removed=connect-uart,disconnect-uart"* && ! -e "$k/connect-uart" && ! -e "$k/disconnect-uart" && ! -e "$k/uart" ]] \
+[[ $rc -eq 0 && "$o" == *ok=removed* && "$o" == *"extras_removed=connect-uart,disconnect-uart,connect-board,disconnect-board"* && ! -e "$k/connect-uart" && ! -e "$k/disconnect-uart" && ! -e "$k/connect-board" && ! -e "$k/disconnect-board" && ! -e "$k/uart" ]] \
   && ok "remove extras: 같은 install_id → uart·connect-uart·disconnect-uart 폴더까지 지움" || ng "remove extras rc=$rc $o"
 o="$(run "$H5" remove yyyy)"; rc=$?
 [[ $rc -eq 0 && "$o" == *"extras_removed=disconnect-uart"* && "$(cat "$H5/.claude/skills/connect-uart/SKILL.md")" == mine ]] && ok "remove extras: 사용자 connect-uart 폴더는 남김" || ng "remove extras foreign rc=$rc $o"

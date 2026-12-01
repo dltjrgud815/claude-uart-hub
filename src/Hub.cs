@@ -31,7 +31,7 @@ namespace UartHub
         public ControlServer Control { get; }
         public TelnetServer Telnet { get; }
         public SpoolWatcher Spool { get; }
-        /// <summary>USB-LAN 직결 통로(/connect-uart COMx lan, Lan.cs).</summary>
+        /// <summary>USB-LAN 직결 통로(/connect-board COMx, Lan.cs).</summary>
         public LanManager Lan { get; }
         public static string Version => BuildInfo.Version;
 

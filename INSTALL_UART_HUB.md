@@ -203,7 +203,7 @@ Claude 에게 "INSTALL_UART_HUB.md 의 제거 방법대로 UART 허브를 제거
    - WSL: `"$EXE" uninstall --yes; echo "rc=$?"`
    - Git Bash: `"$EXE" uninstall --yes | cat; echo "rc=${PIPESTATUS[0]}"`
 2. 종료코드: 0 = 제거함 · 3 = 등록이 없음(또는 다른 설치기 실행 중) · 1 = 일부 실패(`# 제거 일부 실패` 줄과 `오류:` 줄을 보고 — 나머지 단계는 이미 지움). 다시 실행하지 않는다.
-3. 지우는 것: 허브 끄기, 바탕화면 허브 아이콘(자기 것만), Claude skills `uart`·`connect-uart`·`disconnect-uart`(이 등록이 넣은 것만 — 표시 `.uart_hub` 가 맞을 때),
+3. 지우는 것: 허브 끄기, 바탕화면 허브 아이콘(자기 것만), Claude skills `uart`·`connect-uart`·`disconnect-uart`·`connect-board`·`disconnect-board`(이 등록이 넣은 것만 — 표시 `.uart_hub` 가 맞을 때),
    `%LOCALAPPDATA%\uart_hub\install.json`·`icons.json`, 예전 설치기 잔재(자기 표시가 있는 시작프로그램·시작 메뉴 바로가기, 설치 폴더의 `UartHub*.exe`).
    남기는 것: exe 폴더, 로그·설정(`log_root`, 허브 폴더의 `token`·`config.json`·`state.json`), `%LOCALAPPDATA%\uart_hub` 폴더(`prefs.json`·`setup_last.json`).
 4. 보고: 끈 허브, 지운 skills, 남은 것(exe 폴더·로그 위치). 자동 실행 바로 가기를 만들었으면 사용자가 `shell:startup` 에서 지우도록, exe 폴더·로그가 필요 없으면 사용자가 지우도록 안내한다.
@@ -221,7 +221,7 @@ Claude 에게 "INSTALL_UART_HUB.md 의 제거 방법대로 UART 허브를 제거
 - `powershell -ExecutionPolicy Bypass` 등 실행 정책 바꾸기 — PowerShell 자체가 필요 없다.
 - 시작프로그램 쓰기: `shell:startup` 폴더, `HKCU\…\Run` 키, 작업 스케줄러(옛 작업 `\uart_hub` 를 지우는 것도 사용자 몫).
 - MotW(Zone.Identifier) 지우기: `Unblock-File`, `Remove-Item -Stream Zone.Identifier`, `:Zone.Identifier` 스트림 덮어쓰기 — 사용자에게 속성 → '차단 해제' 를 안내만 한다.
-- `uart connect`·`uart disconnect` 실행(인자가 있든 없든 — 사람 전용 `/connect-uart`·`/disconnect-uart`).
+- `uart connect`·`uart disconnect` 실행(인자가 있든 없든 — 사람 전용 `/connect-uart`·`/disconnect-uart`·`/connect-board`·`/disconnect-board`).
 - `--allow-downgrade` 를 사용자에게 묻지 않고 붙이기.
 - 실패를 감추려는 반복 실행·다른 방법 시도 — 정해진 한 번의 재시도 말고는 보고하고 사용자 판단을 기다린다.
 

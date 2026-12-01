@@ -2066,7 +2066,7 @@ namespace UartHub
                     else if (sExeChanged || sVerChanged) actions.Add(L.T("install.json exe·version 바꾸기(이전 " + existing.Exe + " v" + existing.Version + " → 이 exe v" + Hub.Version + ")", "change install.json exe/version (previous " + existing.Exe + " v" + existing.Version + " → this exe v" + Hub.Version + ")"));
                     if (!sFirst && sExeChanged) actions.Add(L.T("옛 exe 를 가리키는 바탕화면 허브 아이콘의 대상을 이 exe 로(있으면)", "retarget desktop hub icons that point to the old exe to this exe (if any)"));
                     if (start) actions.Add(L.T("감독 기동(이 exe 그대로) → 제어 포트 응답 확인(최대 " + SetupHealthS + "초)", "start the supervisor (this exe as is) → check the control port responds (up to " + SetupHealthS + " s)"));
-                    if (sNeedSkills) actions.Add(L.T("Claude skills(uart·connect-uart·disconnect-uart) 넣기·갱신: " + SkillsDeployer.Summary(skillPlan), "add/update Claude skills (uart, connect-uart, disconnect-uart): " + SkillsDeployer.Summary(skillPlan)));
+                    if (sNeedSkills) actions.Add(L.T("Claude skills(uart·connect-uart·disconnect-uart·connect-board·disconnect-board) 넣기·갱신: " + SkillsDeployer.Summary(skillPlan), "add/update Claude skills (uart, connect-uart, disconnect-uart, connect-board, disconnect-board): " + SkillsDeployer.Summary(skillPlan)));
                     foreach (var a in actions) log.Line("  - " + a);
                     if (actions.Count == 0) log.Line(L.T("  없음 — 이미 이 exe(v" + Hub.Version + ")로 등록되어 " + (sSupUp ? "실행 중" : "있음(--no-start: 띄우지 않음)"), "  none — already registered with this exe (v" + Hub.Version + ") and " + (sSupUp ? "running" : "present (--no-start: not started)")));
                 }

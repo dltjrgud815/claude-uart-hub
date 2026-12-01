@@ -26,6 +26,7 @@ The hub takes a board cable (COM port) **only when needed**. When you type **`/c
 ## 3. Disconnecting: `/disconnect-uart COM8`
 - The hub closes the COM port and the desktop icon disappears. Now you can open that COM port again in MobaXterm and so on. Tray → COM ports → that COM port → **Disconnect** does the same.
 - To release the whole hub for a while: tray icon → **Stop** (when you're done → **Start**).
+- If a USB-LAN adapter in the board's USB port is cabled to the PC, use **`/connect-board COMx`** (UART + LAN — reports the IP once the link is up) and **`/disconnect-board COMx`** (turns the board LAN off and releases the COM port). LAN works only for boards with a rule in the product profile.
 
 ## 4. Terminal and port numbers
 - **Double-click the desktop icon = terminal.** TeraTerm and PuTTY bring an already open window to the front (MobaXterm always opens a new tab). To change it: tray → Settings → **Terminal program**. If none of the three is installed, telnet to `127.0.0.1:<port>`.
@@ -35,7 +36,7 @@ The hub takes a board cable (COM port) **only when needed**. When you type **`/c
 - E.g. "Run uname on the EVB-A1 board" · "Reboot the board and tell me when it has booted". If a person is typing in the terminal, Claude doesn't send anything and tells you that someone is typing.
 - For a board that isn't connected, Claude says **"Please type `/connect-uart COMx`"**. **Claude never connects or disconnects by itself** (it could end another program's session, so only a person types these).
 - **A permission screen appears the first time.** Pick the option that stops it asking again (the first time in each project folder). `[Figure 3: Claude Code permission screen (screenshot placeholder)]`
-- If you installed Claude Code after the hub, ask for the registration in section 1 once more (it places the skills `uart`, `connect-uart` and `disconnect-uart`).
+- If you installed Claude Code after the hub, ask for the registration in section 1 once more (it places the skills `uart`, `connect-uart`, `disconnect-uart`, `connect-board` and `disconnect-board`).
 
 ## 6. Aging runs and event detection
 - **Name an aging run when you start it**: tray → COM ports → that COM port → **Start aging…** → name (default `<board>_<date-time>`) → [Start]. You can also tell Claude "Start aging on 7001, call it nightly" (if that COM port isn't connected, `/connect-uart` first).

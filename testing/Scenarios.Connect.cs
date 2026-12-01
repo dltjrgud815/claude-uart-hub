@@ -622,18 +622,20 @@ namespace UartHub.Testing
                 return o.Code == 0 && j.ValueKind == JsonValueKind.Object && j.GetProperty("cables").EnumerateArray().Any(x => J.S(x, "cable") == m.Cable && J.S(x, "status") == "pending");
             }, 15000, "휴대용: FakeBoard " + m.Cable + " = pending(꽂아도 잡지 않음)");
 
-            // skills: connect-uart·disconnect-uart
+            // skills: connect-uart·disconnect-uart·connect-board·disconnect-board
             string ws = Path.Combine(m.UserProfile, ".claude", "skills"), wh = Path.Combine(m.Root, "fake_wsl", "home", "Ubuntu-Conn", ".claude", "skills");
             string id = HubFiles.Str(m.InstallInfoJson().Value, "install_id");
-            foreach (var sk in new[] { "connect-uart", "disconnect-uart" })
+            foreach (var sk in SkillsDeployer.Extras)
             {
+                string want = "~/.claude/skills/uart/uart " + (sk.StartsWith("connect") ? "connect" : "disconnect") + " $ARGUMENTS" + (sk.EndsWith("-board") ? " lan" : "") + " --json";
+                string tmo = sk == "connect-board" ? "300000" : "180000";
                 string t = File.Exists(Path.Combine(ws, sk, "SKILL.md")) ? File.ReadAllText(Path.Combine(ws, sk, "SKILL.md")) : "";
                 var fm = Regex.Match(t, @"\A---\n(.*?)\n---\n", RegexOptions.Singleline);
                 ctx.Check(fm.Success && Regex.IsMatch(fm.Groups[1].Value, "^name: " + sk + "$", RegexOptions.Multiline) && Regex.IsMatch(fm.Groups[1].Value, "^disable-model-invocation: true$", RegexOptions.Multiline)
-                          && t.Contains("~/.claude/skills/uart/uart " + (sk == "connect-uart" ? "connect" : "disconnect") + " $ARGUMENTS --json") && t.Contains("180000") && !t.Contains('\r')
+                          && t.Contains(want) && t.Contains(tmo) && !t.Contains('\r')
                           && new[] { "/home/", "claude/uart", "D:\\", "/mnt/d" }.All(f => t.IndexOf(f, StringComparison.OrdinalIgnoreCase) < 0)
                           && (HubFiles.ReadShared(Path.Combine(ws, sk, ".uart_hub")) ?? "").Contains(id),
-                          "Windows skills\\" + sk + ": name·disable-model-invocation: true·'uart " + (sk == "connect-uart" ? "connect" : "disconnect") + " $ARGUMENTS --json'·timeout 180000·CR 0·금지 문자열 0·.uart_hub install_id");
+                          "Windows skills\\" + sk + ": name·disable-model-invocation: true·'" + want + "'·timeout " + tmo + "·CR 0·금지 문자열 0·.uart_hub install_id");
                 ctx.Check(File.Exists(Path.Combine(wh, sk, "SKILL.md")) && File.ReadAllText(Path.Combine(wh, sk, "SKILL.md")) == t && File.ReadAllText(Path.Combine(wh, sk, ".uart_hub")).Contains(id),
                           "가짜 WSL Ubuntu-Conn ~/.claude/skills/" + sk + ": 같은 바이트·.uart_hub install_id");
             }
@@ -652,8 +654,8 @@ namespace UartHub.Testing
             // 제거: skills 함께 지움
             var u = m.Run(exe, "uninstall");
             ctx.Check(u.Code == 0 && u.Out.Contains("# 제거 완료(휴대용)"), "uninstall → exit 0" + (u.Code != 0 ? " — " + Upd.Tail(u.Out) : ""));
-            ctx.Check(new[] { "uart", "connect-uart", "disconnect-uart" }.All(sk => !Directory.Exists(Path.Combine(ws, sk)) && !Directory.Exists(Path.Combine(wh, sk))),
-                      "제거: Windows·가짜 WSL 의 uart·connect-uart·disconnect-uart 폴더 모두 지움(표시 install_id 일치)");
+            ctx.Check(new[] { "uart" }.Concat(SkillsDeployer.Extras).All(sk => !Directory.Exists(Path.Combine(ws, sk)) && !Directory.Exists(Path.Combine(wh, sk))),
+                      "제거: Windows·가짜 WSL 의 uart·connect-uart·disconnect-uart·connect-board·disconnect-board 폴더 모두 지움(표시 install_id 일치)");
             m.CheckNoProcs("휴대용 정리");
             real.Verify(ctx, c.R, m);
         }

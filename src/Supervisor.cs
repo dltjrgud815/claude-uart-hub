@@ -1317,15 +1317,16 @@ namespace UartHub
                     foreach (var t in args.Skip(1))
                     {
                         if (verb == "connect" && (t == "lan" || t == "nolan") && lan == null) { lan = t == "lan"; continue; }
+                        if (verb == "disconnect" && t == "lan" && lan == null) { lan = true; continue; }
                         if (verb == "connect" && baud == 0 && int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out int b) && Config.IsStandardBaud(b)) { baud = b; continue; }
                         bad = t;
                         break;
                     }
-                    if (args.Count > (verb == "connect" ? 3 : 1)) r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T(verb + ": 인자가 많음(" + string.Join(" ", args) + ")", verb + ": too many arguments (" + string.Join(" ", args) + ")"));
+                    if (args.Count > (verb == "connect" ? 3 : 2)) r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T(verb + ": 인자가 많음(" + string.Join(" ", args) + ")", verb + ": too many arguments (" + string.Join(" ", args) + ")"));
                     else if (bad != null)
                         r = new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T("baud 는 " + Config.StandardBaudText + " 중 하나, 또는 lan|nolan: '" + bad + "'", "baud must be one of " + Config.StandardBaudText + ", or lan|nolan: '" + bad + "'"));
                     else if (verb == "connect") r = args.Count == 0 ? flow.Table() : flow.Connect(args[0], from, baud, lan);
-                    else r = args.Count == 1 ? flow.Disconnect(args[0], from) : new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T("disconnect: COMx 가 필요함", "disconnect: COMx is required"));
+                    else r = args.Count >= 1 ? flow.Disconnect(args[0], from, lan == true) : new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", L.T("disconnect: COMx 가 필요함", "disconnect: COMx is required"));
                 }
                 catch (Exception e) { LogError(e); r = new JObj().Set("status", "hub_down").Set("exit", 103L).Set("error", L.T("감독 내부 오류: " + e.GetType().Name + ": " + e.Message, "Supervisor internal error: " + e.GetType().Name + ": " + e.Message)); }
                 if (File.Exists(cancel)) { HubFiles.TryDelete(cancel); log.Write(L.T("감독 요청 " + id + ": 요청자가 떠남 — 응답은 쓰지 않음", "Supervisor request " + id + ": the requester left — no reply written")); return; }

@@ -48,10 +48,10 @@ if [[ $brc -ne 0 || -z "$ver" || -z "$exe_win" ]]; then
 fi
 DEV_V="${exe_win%\\*}"
 
-# WSL ~/.claude/skills/{uart, connect-uart, disconnect-uart} 상태(폴더마다 파일 목록·크기·권한 + 내용 SHA-256 을 한 해시로). 없으면 "없음".
+# WSL ~/.claude/skills/{uart, connect-uart, disconnect-uart, connect-board, disconnect-board} 상태(폴더마다 파일 목록·크기·권한 + 내용 SHA-256 을 한 해시로). 없으면 "없음".
 skills_state() {
   local out='' e d n h
-  for e in uart connect-uart disconnect-uart; do
+  for e in uart connect-uart disconnect-uart connect-board disconnect-board; do
     d="$HOME/.claude/skills/$e"
     if [[ -e "$d" ]]; then
       n="$(find "$d" | wc -l)"
@@ -76,7 +76,7 @@ check_skills() {
   if [[ "$after" == "$skills_before" ]]; then
     sl="# wsl ~/.claude/skills: 실행 전 ${skills_before} → 실행 뒤 ${after} (같음)"
   else
-    sl="[FAIL] wsl-skills-unchanged WSL ~/.claude/skills(uart·connect-uart·disconnect-uart)가 바뀜: 실행 전 ${skills_before} → 실행 뒤 ${after}"
+    sl="[FAIL] wsl-skills-unchanged WSL ~/.claude/skills(uart·connect-uart·disconnect-uart·connect-board·disconnect-board)가 바뀜: 실행 전 ${skills_before} → 실행 뒤 ${after}"
     rc=1
   fi
 }

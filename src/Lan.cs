@@ -1,4 +1,4 @@
-// USB-LAN 직결 통로(`/connect-uart COMx lan`): 보드 USB 포트에 USB-LAN 어댑터를 꽂고 랜선으로 PC 와 잇는 구성.
+// USB-LAN 직결 통로(`/connect-board COMx`): 보드 USB 포트에 USB-LAN 어댑터를 꽂고 랜선으로 PC 와 잇는 구성.
 //
 //   LanManager(코어): lan 이 켜진 케이블마다 2초 주기로 본다. 올라가 있으면 Windows 에서 보드 IP 로 ping(15초마다, 두 번 연속 실패면 끊김)
 //   — 콘솔에서 재부팅(부팅 표시)을 보면 ping 을 기다리지 않고 바로 끊김으로 본다.
@@ -341,7 +341,7 @@ namespace UartHub
         }
 
         // ------------------------------------------------------------------ 명령(ControlServer)
-        /// <summary>lan &lt;c&gt; up: 이번 허브 실행 동안 켜고 바로 시도(저장은 /connect-uart COMx lan).</summary>
+        /// <summary>lan &lt;c&gt; up: 이번 허브 실행 동안 켜고 바로 시도(저장은 /connect-board COMx).</summary>
         public void Up(Cable c)
         {
             SetEnabled(c.Id, true);

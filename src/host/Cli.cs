@@ -174,6 +174,7 @@ namespace UartHub
             // connect·disconnect 는 감독에게(코어 제어 포트·토큰을 쓰지 않음 — 응답은 아래 공통 해석·출력으로)
             bool connectCmd = Eq(cmd, "connect") || Eq(cmd, "disconnect");
             if (connectCmd) line = ConnectLine(cmd.ToLowerInvariant(), pa);
+            if (connectCmd && Eq(cmd, "connect") && connectLanArg == "lan") line = ConnectLanWait(line);   // /connect-board: LAN 이 올라올 때까지(최대 90초)·FW 준비 상태
             int port = connectCmd ? 0 : ControlPort();
             string tokenPath = Path.Combine(hubDir, "token");
             if (!connectCmd && !File.Exists(tokenPath))
@@ -443,21 +444,22 @@ namespace UartHub
         {
             var pos = pa.Pos;
             var other = pa.Flags.Where(f => f != "--json").Concat(pa.Values.Keys).ToList();
-            string usage = L.T("사용: connect [COMx [baud] [lan|nolan]] | disconnect COMx [--json]", "Usage: connect [COMx [baud] [lan|nolan]] | disconnect COMx [--json]");
+            string usage = L.T("사용: connect [COMx [baud] [lan|nolan]] | disconnect COMx [lan] [--json]", "Usage: connect [COMx [baud] [lan|nolan]] | disconnect COMx [lan] [--json]");
             if (other.Count > 0) throw QuitTool(106, verb + L.T(": 쓸 수 없는 옵션 " + string.Join(" ", other) + " — ", ": unsupported option " + string.Join(" ", other) + " — ") + usage);
-            if (pos.Count > (verb == "connect" ? 3 : 1) || (verb == "disconnect" && pos.Count != 1)) throw QuitTool(106, usage);
+            if (pos.Count > (verb == "connect" ? 3 : 2) || (verb == "disconnect" && pos.Count < 1)) throw QuitTool(106, usage);
             string com = pos.Count >= 1 ? pos[0].Trim().ToUpperInvariant() : null;
             if (com != null && !Regex.IsMatch(com, @"^COM\d+$")) throw QuitTool(106, verb + L.T(": COM 이름이 아님 '" + pos[0] + "' (예: COM8)", ": not a COM name '" + pos[0] + "' (e.g. COM8)"));
             string baud = null, lan = null;
             foreach (var t0 in pos.Skip(1))
             {
                 string t = t0.Trim();
-                if (Eq(t, "lan") || Eq(t, "nolan")) { if (lan != null) throw QuitTool(106, usage); lan = t.ToLowerInvariant(); continue; }
-                if (baud != null) throw QuitTool(106, usage);
+                if (Eq(t, "lan") || (verb == "connect" && Eq(t, "nolan"))) { if (lan != null) throw QuitTool(106, usage); lan = t.ToLowerInvariant(); continue; }
+                if (baud != null || verb == "disconnect") throw QuitTool(106, usage);
                 if (!int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out int b) || !Config.IsStandardBaud(b))
                     throw QuitTool(106, L.T("baud 는 " + Config.StandardBaudText + " 중 하나: '" + t0 + "'", "baud must be one of " + Config.StandardBaudText + ": '" + t0 + "'"));
                 baud = b.ToString(CultureInfo.InvariantCulture);
             }
+            connectLanArg = lan;
             EnsureSupervisor();
             string reqDir = HubFiles.ReqDir(hubDir), respDir = HubFiles.RespDir(hubDir);
             int pid = Environment.ProcessId;
@@ -526,6 +528,75 @@ namespace UartHub
             throw QuitTool(103, L.T("감독(트레이)이 15초 안에 뜨지 않음", "The supervisor (tray) did not start within 15 s"), restarted);
         }
 
+        static string connectLanArg;
+
+        /// <summary>
+        /// connect … lan(/connect-board) 응답 뒤: 코어 lan &lt;포트&gt; status 를 3초마다 보며 up 이 될 때까지 최대 90초 기다리고(스스로 풀리지 않는 실패면 바로 끝),
+        /// lan_state·lan_ip·lan_mbps·lan_error·lan_error_text·lan_wait_s 와 FW 준비 상태 fw{rule, cfg, cfg_from, auto, lock}(제품 프로필 fw·config cables.&lt;id&gt;)를 응답에 더한다.
+        /// 연결 실패·lan 등록 실패면 그대로 돌려준다. 기다림은 연결 결과를 바꾸지 않는다(LAN 이 안 올라와도 connect 는 ok).
+        /// </summary>
+        static string ConnectLanWait(string line)
+        {
+            JsonElement r;
+            try { using var d = JsonDocument.Parse(line); r = d.RootElement.Clone(); }
+            catch (JsonException) { return line; }
+            string S(JsonElement e, string k) { var v = Prop(e, k); return v.ValueKind == JsonValueKind.String ? v.GetString() : v.ValueKind == JsonValueKind.Number ? v.GetRawText() : null; }
+            if (S(r, "status") != "ok" || S(r, "lan") != "on") return line;
+            string port = S(r, "port"), board = S(r, "board"), cable = S(r, "cable");
+            var extra = new JObj();
+            string tokenText = HubFiles.ReadShared(Path.Combine(hubDir, "token"));
+            int cport;
+            try { cport = ControlPort(); } catch (Quit) { cport = 0; }
+            if (port != null && tokenText != null && cport > 0)
+            {
+                ErrLine(L.T("uart connect: LAN 이 올라오기를 기다림(최대 90초)", "uart connect: waiting for the LAN link (up to 90 s)"));
+                byte[] key = Encoding.UTF8.GetBytes(tokenText.Trim());
+                var sw = Stopwatch.StartNew();
+                JsonElement lan = default;
+                while (true)
+                {
+                    var res = ControlClient.Call(cport, key, "{\"argv\":[\"lan\"," + Json.Str(port) + ",\"status\",\"--json\"]}", 3000, 2000, 10000, -1, out string reply, out _);
+                    if (res == ControlClient.Result.Ok && reply != null)
+                    {
+                        try { using var d = JsonDocument.Parse(reply); var lp = Prop(d.RootElement, "lan"); if (lp.ValueKind == JsonValueKind.Object) lan = lp.Clone(); } catch (JsonException) { }
+                    }
+                    string st = S(lan, "state"), er = S(lan, "error");
+                    if (st == "up") break;
+                    if (st == "failed" && (er == "no_rule" || er == "bad_ip" || er == "too_long" || er == "ext_vbus" || er == "ip_in_use")) break;   // 기다려도 풀리지 않음
+                    if (sw.ElapsedMilliseconds >= 90000) break;
+                    Thread.Sleep(3000);
+                }
+                if (lan.ValueKind == JsonValueKind.Object)
+                {
+                    extra.Set("lan_state", S(lan, "state") ?? "?");
+                    if (S(lan, "ip") != null) extra.Set("lan_ip", S(lan, "ip"));
+                    if (Prop(lan, "link_mbps").ValueKind == JsonValueKind.Number) extra.Set("lan_mbps", Prop(lan, "link_mbps").GetInt64());
+                    if (S(lan, "state") != "up" && S(lan, "error") != null) extra.Set("lan_error", S(lan, "error")).Set("lan_error_text", S(lan, "error_text") ?? "");
+                }
+                else extra.Set("lan_state", "unknown");
+                extra.Set("lan_wait_s", Math.Round(sw.Elapsed.TotalSeconds, 1));
+            }
+            // FW 준비 상태(읽기만 — 보드에 보내지 않음)
+            var fw = new JObj();
+            var prof = ProductProfile.Current;
+            var rule = prof.Error == null ? prof.FwFor(board) : null;
+            CableConfig cc = null;
+            try
+            {
+                string cfgPath = HubFiles.ConfigPath(hubDir);
+                if (cable != null && File.Exists(cfgPath)) Config.Load(cfgPath).Cables.TryGetValue(cable, out cc);
+            }
+            catch (Exception) { }
+            fw.Set("rule", rule != null);
+            if (rule != null) fw.Set("cfg", cc?.FwCfg ?? rule.Cfg).Set("cfg_from", cc?.FwCfg != null ? "fw_cfg" : "profile");
+            fw.Set("auto", cc != null && cc.FwAuto).Set("lock", cc != null && cc.FwLock);
+            extra.Set("fw", fw);
+            string inner = extra.ToString();
+            inner = inner.Substring(1, inner.Length - 2);
+            string t = line.TrimEnd();
+            return inner.Length == 0 || !t.EndsWith("}") ? line : t.Substring(0, t.Length - 1) + "," + inner + "}";
+        }
+
         /// <summary>connect·disconnect 의 비JSON 출력(성공일 때 — 도구 오류는 공통 경로).</summary>
         static void PrintConnect(string cmd, JsonElement resp)
         {
@@ -533,6 +604,9 @@ namespace UartHub
             if (Eq(cmd, "disconnect"))
             {
                 OutLine(S(resp, "com") + " " + (S(resp, "message") ?? L.T("끊음", "disconnected")));
+                if (S(resp, "lan_down") != null)
+                    OutLine(L.T("보드 LAN 내리기: " + S(resp, "lan_down") + (S(resp, "lan_down_error") != null ? " (" + S(resp, "lan_down_error") + ")" : "") + " · LAN 등록: " + (S(resp, "lan") ?? S(resp, "lan_error") ?? "?"),
+                                "Board LAN down: " + S(resp, "lan_down") + (S(resp, "lan_down_error") != null ? " (" + S(resp, "lan_down_error") + ")" : "") + " · LAN registration: " + (S(resp, "lan") ?? S(resp, "lan_error") ?? "?")));
                 return;
             }
             if (Prop(resp, "cables").ValueKind == JsonValueKind.Array)
@@ -550,6 +624,13 @@ namespace UartHub
             if (hc.ValueKind == JsonValueKind.Object) OutLine(L.T("끊은 세션: " + S(hc, "label") + "(pid " + S(hc, "pid") + ")", "Disconnected session: " + S(hc, "label") + " (pid " + S(hc, "pid") + ")"));
             if (S(resp, "terminal_note") != null) OutLine(S(resp, "terminal_note"));
             if (S(resp, "message") != null) OutLine(S(resp, "message"));
+            if (S(resp, "lan_state") != null)
+                OutLine("LAN: " + S(resp, "lan_state") + (S(resp, "lan_ip") != null ? " " + S(resp, "lan_ip") : "") + (S(resp, "lan_mbps") != null ? " " + S(resp, "lan_mbps") + "Mbps" : "")
+                        + (S(resp, "lan_error_text") != null ? " — " + S(resp, "lan_error_text") : ""));
+            var fw = Prop(resp, "fw");
+            if (fw.ValueKind == JsonValueKind.Object)
+                OutLine(Prop(fw, "rule").ValueKind != JsonValueKind.True ? L.T("FW: 이 보드는 fw 규칙 없음", "FW: no fw rule for this board")
+                        : "FW: cfg " + S(fw, "cfg") + (Prop(fw, "lock").ValueKind == JsonValueKind.True ? L.T(" · 잠금(fw_lock)", " · locked (fw_lock)") : Prop(fw, "auto").ValueKind == JsonValueKind.True ? L.T(" · 자동 굽기 켜짐", " · auto write on") : L.T(" · 굽기 전 확인 창", " · confirmation window before writing")));
         }
 
         // ================================================================== K4 후속: 호출 쪽 생존(--parent-pipe)

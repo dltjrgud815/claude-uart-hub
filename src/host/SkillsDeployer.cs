@@ -8,7 +8,7 @@
 //   업데이트 = install.json skills[] 에 기록된 곳 + 지금 새로 생긴 곳(목록에 있는 배포판·Windows). 제거 = .uart_hub 의 install_id 가 같을 때만.
 //   결과는 install.json 의 skills[]({env, distro, path, result, version, note})와 설치 요약에. 실패는 경고만(설치는 계속).
 //   시스템 접근(폴더·파일·wsl.exe)은 모두 SystemAccess(C-13)를 거친다 — 시험 모드에서는 <root>\UserProfile 과 가짜 WSL 실행기(<root>\fake_wsl\).
-//   X5(부록 B): uart 와 함께 사용자 전용 slash skill ~/.claude/skills/{connect-uart, disconnect-uart}/{SKILL.md, .uart_hub}(같은 표시)를 넣고 지운다.
+//   X5(부록 B): uart 와 함께 사용자 전용 slash skill ~/.claude/skills/{connect-uart, disconnect-uart, connect-board, disconnect-board}/{SKILL.md, .uart_hub}(같은 표시)를 넣고 지운다.
 //     uart 를 넣거나 갱신한 곳에만 넣는다. 표시 없이 이미 있는 그 폴더(사용자가 만든 것)는 그 폴더만 건너뛴다. 결과는 로그 줄(install.json skills[] 는 uart 기준 그대로).
 using System;
 using System.Collections.Generic;
@@ -26,7 +26,7 @@ namespace UartHub
         public const int ListTimeoutMs = 10000, DistroBudgetMs = 30000;
         public const string MarkerName = ".uart_hub", ResSkill = "skill/SKILL.md", ResWrapper = "skill/uart", ResWslScript = "skills_wsl.sh";
         /// <summary>uart 와 함께 넣는 사용자 전용 slash skill 폴더(X5). 리소스 skill/&lt;이름&gt;/SKILL.md.</summary>
-        public static readonly string[] Extras = { "connect-uart", "disconnect-uart" };
+        public static readonly string[] Extras = { "connect-uart", "disconnect-uart", "connect-board", "disconnect-board" };
         const string ExeLine = "UART_HUB_EXE_DEFAULT=";
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
@@ -330,7 +330,7 @@ namespace UartHub
             }));
         }
 
-        /// <summary>Windows 의 connect-uart·disconnect-uart(X5): 폴더마다 표시(.uart_hub) 먼저 → SKILL.md. 표시 없이 이미 있는 폴더는 건너뛴다.</summary>
+        /// <summary>Windows 의 Extras(connect-uart·disconnect-uart·connect-board·disconnect-board, X5): 폴더마다 표시(.uart_hub) 먼저 → SKILL.md. 표시 없이 이미 있는 폴더는 건너뛴다.</summary>
         static void DeployWindowsExtras(Sources src, string marker, Action<string> log)
         {
             var parts = new List<string>();
@@ -352,7 +352,7 @@ namespace UartHub
             if (parts.Count > 0) log("  skills Windows: " + ExtrasText(parts) + " — " + SkillsRoot);
         }
 
-        /// <summary>Windows 의 connect-uart·disconnect-uart 지우기: 표시의 install_id 가 같을 때만 두 파일을 지우고 폴더가 비면 폴더도.</summary>
+        /// <summary>Windows 의 Extras 지우기: 표시의 install_id 가 같을 때만 두 파일을 지우고 폴더가 비면 폴더도.</summary>
         static void RemoveWindowsExtras(string installId, Action<string> log)
         {
             var parts = new List<string>();

@@ -1,4 +1,4 @@
-// USB-LAN 직결 통로(`/connect-uart COMx lan`, Lan.cs) 시나리오: 제품 프로필 usb_lan 파싱·검증 · config cables.<id>.lan(true/false·객체·링크로컬 IP 만) ·
+// USB-LAN 직결 통로(`/connect-board COMx`, Lan.cs) 시나리오: 제품 프로필 usb_lan 파싱·검증 · config cables.<id>.lan(true/false·객체·링크로컬 IP 만) ·
 // Config.WithCableLan(그 키만 바꾸고 나머지 원문 그대로, 객체면 그대로 둠) · LanPlan(보드 IP·올리기/내리기 스크립트·run 길이·결과 해석·재시도 간격).
 // 보드·랜선이 필요한 LanManager 의 실제 동작은 실보드에서 시험한다.
 using System;

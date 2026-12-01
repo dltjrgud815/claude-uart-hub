@@ -6,7 +6,7 @@ description: 보드 UART 시리얼 콘솔을 UART 허브(Windows 트레이에 �
 # UART 허브 — 보드 콘솔 사용 규칙
 
 UART 허브(`UartHub.exe`, Windows 트레이 아이콘)가 보드 케이블(COM)을 잡고, 케이블마다 고정 TCP 포트(`127.0.0.1:70xx`)를 연다.
-**허브는 사용자가 `/connect-uart COMx` 로 연결한 케이블만 잡는다**(꽂기만 해서는 잡지 않는다). 끊기는 `/disconnect-uart COMx`. 둘 다 사용자만 부른다.
+**허브는 사용자가 `/connect-uart COMx`(UART 만) 또는 `/connect-board COMx`(UART + USB-LAN 통로)로 연결한 케이블만 잡는다**(꽂기만 해서는 잡지 않는다). 끊기는 `/disconnect-uart COMx`(COM 만) · `/disconnect-board COMx`(보드 LAN 내리고 등록 해제 + COM). 모두 사용자만 부른다.
 사람은 연결 때 뜬 터미널이나 바탕화면 보드 아이콘(`<보드> (<포트>)`)으로, Claude 는 아래 `uart` 명령으로 **같은 콘솔**을 쓴다.
 **입력 우선권은 사람에게 있다.** Claude 의 입력은 셸이 프롬프트에 있고 사람이 치고 있지 않을 때만 보드로 나간다. 아래 규칙은 이 전제를 깨지 않기 위한 것이다.
 
@@ -18,7 +18,7 @@ $U ls --json
 ```
 
 - WSL Claude Code 는 그대로, Windows Claude Code 는 Bash 도구(Git Bash)에서 쓴다. cmd·PowerShell 에서는 쓰지 않는다(103).
-- 이 폴더의 파일(`SKILL.md`·`uart`·`.uart_hub`)과 옆의 `connect-uart`·`disconnect-uart` 폴더는 UartHub.exe 가 처음 실행·업데이트 때 넣고 덮어쓴다. 고치지 않는다.
+- 이 폴더의 파일(`SKILL.md`·`uart`·`.uart_hub`)과 옆의 `connect-uart`·`disconnect-uart`·`connect-board`·`disconnect-board` 폴더는 UartHub.exe 가 처음 실행·업데이트 때 넣고 덮어쓴다. 고치지 않는다.
 - `uart` 가 없다(No such file)면 이 환경에서 허브를 아직 시작하지 않은 것이다 — 사용자에게 `UartHub.exe` 를 더블클릭해 달라고 부탁한다.
 
 ## 이럴 때 이 명령 (`U=~/.claude/skills/uart/uart`, 모두 `--json`)
@@ -254,7 +254,7 @@ $U fw 7002 <파일> --json           # 실제 업데이트(LAN 1~2분, USB 수 �
 
 - **빌드 구성 대조**: 파일과 같은 폴더의 구성 파일(제품 프로필 `fw.cfg_file_re` 에 맞는 이름 — 빌드가 함께 남긴다)이 말하는 구성이 그 보드의 구성(케이블 `fw_cfg`, 없으면 프로필 `fw.cfg`)과 같아야 굽는다.
   펌웨어 파일만 다른 폴더로 옮기면 구성을 알 수 없어 106 — 빌드 결과(릴리스) 폴더 안의 파일을 그대로 준다.
-- **경로**: 그 케이블에 LAN 통로(`/connect-uart COMx lan`)가 켜져 있으면 FTP(보드 inbox) → 보드 md5 → 트리거 위치, 업데이트 재부팅 동안 LAN 통로를 끄고 끝나면 다시 켠다(`lan_after`).
+- **경로**: 그 케이블에 LAN 통로(`/connect-board COMx`)가 켜져 있으면 FTP(보드 inbox) → 보드 md5 → 트리거 위치, 업데이트 재부팅 동안 LAN 통로를 끄고 끝나면 다시 켠다(`lan_after`).
   꺼져 있으면 USB 케이블 경로(재부팅하며 가로채기·USB 저장장치 — 제품 프로필 `usb_update` 규칙이 있는 보드만).
 - **확인 창**: 기본은 화면 확인 창을 사람이 눌러야 진행. 사용자가 그 케이블을 `cables.<id>.fw_auto: true` 로 정해 두었으면 창 없이 진행한다(결과 `auto:true`).
 
@@ -274,7 +274,7 @@ $U fw 7002 <파일> --json           # 실제 업데이트(LAN 1~2분, USB 수 �
 
 ## LAN 통로 — `lan` (USB-LAN 직결)
 
-보드 USB 포트의 USB-LAN 어댑터를 랜선으로 PC 와 이은 구성이다. 사용자가 `/connect-uart COMx lan` 으로 등록하면 허브가 부팅마다 UART 로 LAN 을 올리고 보드 FTP(보드 IP 에만, inbox 폴더 안으로만)를 띄운다.
+보드 USB 포트의 USB-LAN 어댑터를 랜선으로 PC 와 이은 구성이다. 사용자가 `/connect-board COMx` 으로 등록하면 허브가 부팅마다 UART 로 LAN 을 올리고 보드 FTP(보드 IP 에만, inbox 폴더 안으로만)를 띄운다.
 보드 IP 는 `169.254.70.<포트-7000>`(7002 → `169.254.70.2`), PC 쪽은 Windows 자동 주소(169.254.x.y) 그대로라 설정이 필요 없다. WSL 에서도 그 IP 로 닿는다.
 
 ```bash
@@ -288,7 +288,7 @@ $U lan 7002 down --json   # 끄고 보드에서 FTP·인터페이스·5V 를 내
 2. `waiting` 은 부팅 직후(앱 초기화 구간)나 사람이 콘솔을 쓰는 중 — `next_try_s` 뒤 허브가 다시 한다. 기다리라고 알린다.
 3. `failed` 면 `error_text` 를 그대로 알린다. `ext_vbus`(외부 5V)는 **보드 USB 가 PC 에 USB 케이블로 꽂혀 있다는 뜻일 수 있다 — 허브는 5V 를 켜지 않았다.** 케이블 구성을 사용자에게 확인한다.
    `no_carrier` 는 랜선·PC 쪽 어댑터, `pc_unreachable` 은 PC 쪽 어댑터(허브 밑에 꽂으면 전송이 끊기는 사례가 있다 — PC 본체 포트에 꽂기).
-4. `lan` 필드가 없으면 등록되지 않은 케이블이다 — 사용자에게 `/connect-uart COMx lan` 을 부탁한다(스스로 `lan up` 하지 않는다).
+4. `lan` 필드가 없으면 등록되지 않은 케이블이다 — 사용자에게 `/connect-board COMx` 을 부탁한다(스스로 `lan up` 하지 않는다).
 - LAN 을 켠 채 보드 USB 를 PC USB 케이블로 바꿔 꽂으면 두 5V 가 부딪친다 — 바꾸기 전에 `lan down` 이나 재부팅이 필요하다고 사용자에게 알린다.
 - 에이징 세션 중에는 허브가 LAN 을 자동으로 올리지 않는다(`skipped_aging`). 올리기 run 은 `.log` 에 `>>> [hub-lan …]` 으로 남는다.
 

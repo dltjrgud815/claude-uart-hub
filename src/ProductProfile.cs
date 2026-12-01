@@ -70,7 +70,7 @@ namespace UartHub
         }
 
         /// <summary>
-        /// USB-LAN 직결 통로 규칙 하나(`/connect-uart COMx lan`, LanManager) — 보드 이름(board_re)이 맞는 케이블에 쓴다.
+        /// USB-LAN 직결 통로 규칙 하나(`/connect-board COMx`, LanManager) — 보드 이름(board_re)이 맞는 케이블에 쓴다.
         ///   power_on / power_off   보드 USB 포트 5V 켜기 / 끄기(power_off 없으면 ':' — 끄지 않음)
         ///   ext_vbus_check         5V 를 끈 상태에서 실행해 rc 0 이면 외부 5V 없음(켜도 안전). PC USB 케이블이 꽂혀 있으면 rc ≠ 0 이어야 한다
         ///   iface · inbox          네트워크 인터페이스 이름 · FTP 가 쓰는 폴더(그 안으로 chroot)

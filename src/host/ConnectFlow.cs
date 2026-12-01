@@ -193,7 +193,8 @@ namespace UartHub
             if (baud != 0 && !Config.IsStandardBaud(baud)) return Err(106, "rejected", L.T("baud 는 " + Config.StandardBaudText + " 중 하나: " + baud, "baud must be one of " + Config.StandardBaudText + ": " + baud)).Set("com", com).Set("allowed_bauds", Config.StandardBauds.Select(x => (long)x));
             return Exclusive(com, c => DoConnect(c, from, baud, lan));
         }
-        public JObj Disconnect(string com, string from) => Exclusive(com, c => DoDisconnect(c, from));
+        /// <summary>disconnect COMx [lan]: lan 이면 COM 을 놓기 전에 보드 LAN 을 내리고(lan down — FTP·인터페이스·USB 5V) LAN 등록을 푼다(cable lan off, 저장).</summary>
+        public JObj Disconnect(string com, string from, bool lan = false) => Exclusive(com, c => DoDisconnect(c, from, lan));
 
         JObj Exclusive(string com, Func<string, JObj> work)
         {
@@ -490,9 +491,9 @@ namespace UartHub
         }
 
         // ================================================================== disconnect
-        JObj DoDisconnect(string com, string from)
+        JObj DoDisconnect(string com, string from, bool lan = false)
         {
-            log(L.T("disconnect " + com + " 시작(" + from + ")", "disconnect " + com + " started (" + from + ")"));
+            log(L.T("disconnect " + com + (lan ? " lan" : "") + " 시작(" + from + ")", "disconnect " + com + (lan ? " lan" : "") + " started (" + from + ")"));
             var rows = LsWait(5000);
             JObj Done(JObj r) { string s = r.ToString(); log(L.T("disconnect " + com + " 끝 → ", "disconnect " + com + " done → ") + (s.Length > 300 ? s.Substring(0, 300) + "…" : s)); return r; }
             if (rows == null) return Done(NoHub().Set("com", com));
@@ -500,6 +501,33 @@ namespace UartHub
             if (row == null) return Done(Err(102, "no_cable", L.T(com + " 이(가) 허브가 보는 케이블 목록에 없음", com + " is not in the cable list the hub sees")).Set("com", com).Set("coms", ComList(rows)));
             if (row.ModeExplicit == "ignore") return Done(Err(106, "rejected", L.T("config.json 이 제외함(mode: ignore) — 허브가 이미 쓰지 않음", "Excluded by config.json (mode: ignore) — the hub is already not using it")).Set("com", com).Set("cable", row.Cable));
             var o = new JObj().Set("status", "ok").Set("exit", 0L).Set("com", com).Set("port", (long)row.Port).Set("board", row.Board).Set("cable", row.Cable);
+            if (lan)
+            {
+                // 보드 LAN 내리기는 UART 가 필요하다 — COM 을 놓기 전에. 보드 명령이 실패해도(사람 입력 중·부팅 중) 등록은 풀고 끊는다(보드 LAN 은 재부팅 때 꺼짐)
+                if (IsOn(row))
+                {
+                    string l = ControlClient.CallWithTokenFile(controlPort, Path.Combine(hubDir, "token"), 75000, "[" + string.Join(",", new[] { "lan", row.Port.ToString(CultureInfo.InvariantCulture), "down" }.Select(Json.Str)) + "]");
+                    log("disconnect " + com + ": lan down → " + (l == null ? L.T("코어 응답 없음", "no core reply") : l.Length > 200 ? l.Substring(0, 200) + "…" : l));
+                    string ds = null;
+                    if (l != null)
+                    {
+                        try
+                        {
+                            using var d = JsonDocument.Parse(l);
+                            var r = d.RootElement;
+                            ds = HubFiles.Str(r, "status") != "ok" ? (HubFiles.Str(r, "error") ?? HubFiles.Str(r, "status"))
+                               : r.TryGetProperty("down_status", out _) ? HubFiles.Str(r, "down_status") + " rc " + HubFiles.Long(r, "down_rc", -1) : null;
+                        }
+                        catch (JsonException) { ds = L.T("코어 응답을 해석할 수 없음", "cannot parse the core reply"); }
+                    }
+                    else ds = L.T("코어 응답 없음", "no core reply");
+                    o.Set("lan_down", ds == null ? "ok" : "failed");
+                    if (ds != null) o.Set("lan_down_error", ds);
+                }
+                else o.Set("lan_down", "skipped");
+                var (lc, le) = Cable("lan", row.Cable, "off");
+                if (lc == 0) o.Set("lan", "off"); else o.Set("lan_error", le);
+            }
             if (row.Status == "released" || row.Status == "pending")
                 return Done(o.Set("cable_status", row.Status).Set("already", true).Set("message", row.Status == "pending" ? L.T("연결된 적 없음 — 허브가 이 COM 을 열지 않음", "Never connected — the hub does not open this COM port") : L.T("이미 끊김", "Already disconnected")));
             var (c, e) = Cable("exclude", row.Cable);

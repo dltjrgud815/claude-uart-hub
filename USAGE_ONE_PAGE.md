@@ -26,6 +26,7 @@
 ## 3. 끊기 — `/disconnect-uart COM8`
 - 허브가 COM 을 닫고 바탕화면 아이콘이 사라집니다. 이제 MobaXterm 등에서 그 COM 을 다시 열 수 있습니다. 트레이 → COM 포트 → 그 COM → **끊기** 도 같습니다.
 - 허브 전체를 잠깐 놓으려면 트레이 아이콘 → **정지**(끝나면 → **시작**).
+- 보드 USB 포트에 USB-LAN 어댑터를 꽂아 PC 와 랜선으로 이은 구성이면 **`/connect-board COMx`**(UART + LAN — LAN 이 올라오면 IP 를 알려 줌)·**`/disconnect-board COMx`**(보드 LAN 끄고 COM 놓기)를 씁니다. LAN 은 제품 프로필에 그 보드 규칙이 있을 때만 됩니다.
 
 ## 4. 터미널·포트 번호
 - 바탕화면 아이콘 **더블클릭 = 터미널.** TeraTerm·PuTTY 는 이미 열린 창이 있으면 그 창을 앞으로 가져옵니다(MobaXterm 은 늘 새 탭). 바꾸려면 트레이 → **터미널 프로그램**. 셋 다 없으면 `127.0.0.1:<포트>` 로 telnet.
@@ -35,7 +36,7 @@
 - 예: "EVB-A1 보드에서 uname 해줘" · "보드 재부팅하고 부팅 끝나면 알려줘". 사람이 터미널에 치고 있으면 Claude 는 보내지 않고 "사람이 입력 중"이라고 알려 줍니다.
 - 연결 안 된 보드면 Claude 가 **"`/connect-uart COMx` 를 입력해 주세요"** 라고 합니다. **Claude 는 스스로 연결·끊기를 하지 않습니다**(다른 프로그램의 세션을 끝낼 수 있어서 — 사람만 입력).
 - **처음 한 번 허용 화면**이 뜹니다. 다시 묻지 않게 하는 항목을 고르세요(프로젝트 폴더마다 처음 한 번). `[그림 3: Claude Code 허용 화면 — 캡처 자리]`
-- Claude Code 를 허브보다 나중에 설치했으면 1 의 등록 부탁을 한 번 더 하세요(skills `uart`·`connect-uart`·`disconnect-uart` 를 넣습니다).
+- Claude Code 를 허브보다 나중에 설치했으면 1 의 등록 부탁을 한 번 더 하세요(skills `uart`·`connect-uart`·`disconnect-uart`·`connect-board`·`disconnect-board` 를 넣습니다).
 
 ## 6. 에이징 세션 · 이벤트 감지
 - **에이징은 이름을 붙여 시작합니다**: 트레이 → COM 포트 → 그 COM → **에이징 시작…** → 이름(기본 `<보드>_<날짜-시각>`) → [시작]. Claude 에게 "7001 에이징 시작해줘, 이름은 야간" 이라고 해도 됩니다(연결 안 된 COM 이면 먼저 `/connect-uart`).

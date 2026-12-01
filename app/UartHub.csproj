@@ -28,6 +28,9 @@
     <!-- X5: 사용자 전용 slash skill(disable-model-invocation) — uart 와 함께 ~/.claude/skills/{connect-uart,disconnect-uart} 에 넣는다 -->
     <EmbeddedResource Include="../skill/connect-uart/SKILL.md" LogicalName="skill/connect-uart/SKILL.md" />
     <EmbeddedResource Include="../skill/disconnect-uart/SKILL.md" LogicalName="skill/disconnect-uart/SKILL.md" />
+    <!-- 보드 통째로(UART + USB-LAN 통로): /connect-board · /disconnect-board -->
+    <EmbeddedResource Include="../skill/connect-board/SKILL.md" LogicalName="skill/connect-board/SKILL.md" />
+    <EmbeddedResource Include="../skill/disconnect-board/SKILL.md" LogicalName="skill/disconnect-board/SKILL.md" />
   </ItemGroup>
   <ItemGroup>
     <!-- 화면(UI_COPY.md, 2026-11-06): 창 아이콘·머리띠 별·트레이 상태 아이콘(실행·정지·경고) -->

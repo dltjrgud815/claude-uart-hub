@@ -26,7 +26,7 @@ namespace UartHub
         public bool FwAuto;               // true 면 `uart fw` 가 확인 창 없이 진행한다(사람이 이 케이블을 자동 굽기용으로 정함). fw_lock 이 우선
         public string FwCfg;              // 이 케이블 보드의 빌드 구성(cfg_…) — 제품 프로필 fw.cfg 대신 쓴다(같은 보드 이름에 구성이 여럿일 때). 없으면 null
         public EventsConfig Events;       // 케이블별 사건 패턴 덧붙임(X6 부록 C.2, cables.<id>.events — 최상위 events 와 같은 모양). 없으면 null
-        public LanConfig Lan;             // USB-LAN 직결 통로(`/connect-uart COMx lan`). 없으면 null(안 씀)
+        public LanConfig Lan;             // USB-LAN 직결 통로(`/connect-board COMx`). 없으면 null(안 씀)
     }
 
     /// <summary>cables.&lt;id&gt;.lan: true|false 또는 {"enabled": bool, "ip": "auto"|"169.254.x.y", "during_aging": bool}.</summary>
@@ -762,7 +762,7 @@ namespace UartHub
             return (bom ? "﻿" : "") + n;
         }
 
-        // ------------------------------------------------------------------ 케이블 LAN(/connect-uart COMx lan)
+        // ------------------------------------------------------------------ 케이블 LAN(/connect-board COMx)
         /// <summary>링크로컬 169.254.1.0 ~ 169.254.254.255 만(첫·끝 /24 는 RFC 3927 예약). 회사망 주소에 FTP 가 열리지 않게.</summary>
         public static bool IsLinkLocalHost(string ip)
         {

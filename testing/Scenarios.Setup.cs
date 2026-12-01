@@ -275,11 +275,11 @@ namespace UartHub.Testing
             string mk = File.Exists(PortableScenarios.WinSkill(r, ".uart_hub")) ? File.ReadAllText(PortableScenarios.WinSkill(r, ".uart_hub")) : "";
             string ww = File.Exists(WslSkill(r, "Ubuntu-Fake", "uart\\uart")) ? File.ReadAllText(WslSkill(r, "Ubuntu-Fake", "uart\\uart")) : "";
             ctx.Check(wrap.Contains("UART_HUB_EXE_DEFAULT='" + exe + "'") && mk.Contains(id) && mk.Contains(Hub.Version)
-                      && File.Exists(Path.Combine(r.UserProfile, ".claude", "skills", "connect-uart", "SKILL.md")) && File.Exists(Path.Combine(r.UserProfile, ".claude", "skills", "disconnect-uart", "SKILL.md")),
-                      "skills(Windows): uart 래퍼 exe 줄 = 그 exe·.uart_hub = install_id·버전, connect-uart·disconnect-uart");
-            ctx.Check(ww.Contains("UART_HUB_EXE_DEFAULT='" + exe + "'") && File.Exists(WslSkill(r, "Ubuntu-Fake", "connect-uart\\SKILL.md")) && File.Exists(WslSkill(r, "Ubuntu-Fake", "disconnect-uart\\SKILL.md"))
+                      && SkillsDeployer.Extras.All(sk => File.Exists(Path.Combine(r.UserProfile, ".claude", "skills", sk, "SKILL.md"))),
+                      "skills(Windows): uart 래퍼 exe 줄 = 그 exe·.uart_hub = install_id·버전, connect-uart·disconnect-uart·connect-board·disconnect-board");
+            ctx.Check(ww.Contains("UART_HUB_EXE_DEFAULT='" + exe + "'") && SkillsDeployer.Extras.All(sk => File.Exists(WslSkill(r, "Ubuntu-Fake", sk + "\\SKILL.md")))
                       && !Directory.Exists(Path.Combine(r.Root, "fake_wsl", "home", "Debian-Fake")),
-                      "skills(WSL): .claude 있는 Ubuntu-Fake 에 uart·connect-uart·disconnect-uart, .claude 없는 Debian-Fake 는 건드리지 않음");
+                      "skills(WSL): .claude 있는 Ubuntu-Fake 에 uart·connect-uart·disconnect-uart·connect-board·disconnect-board, .claude 없는 Debian-Fake 는 건드리지 않음");
             ctx.Check(r.AdsExists(exe, "Zone.Identifier") && Upd.Sha(exe) == sha0, "MotW 그대로(보고만 — 지우지 않음)·exe 바이트 그대로(" + sha0 + ")");
             NoInstallArtifacts(ctx, r, "첫 등록", exe);
 

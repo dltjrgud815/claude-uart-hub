@@ -205,7 +205,7 @@ Ask Claude: "Remove the UART hub as described in INSTALL_UART_HUB.en.md". Claude
    - WSL: `"$EXE" uninstall --yes; echo "rc=$?"`
    - Git Bash: `"$EXE" uninstall --yes | cat; echo "rc=${PIPESTATUS[0]}"`
 2. Exit code: 0 = removed · 3 = no registration (or another installer is running) · 1 = partly failed (report the `# removal partly failed` line and the `error:` lines; the other steps have already done their removal). Don't run it again.
-3. What it removes: stops the hub, the desktop hub icons (only its own), the Claude skills `uart`, `connect-uart` and `disconnect-uart` (only those this registration placed: when the marker `.uart_hub` matches),
+3. What it removes: stops the hub, the desktop hub icons (only its own), the Claude skills `uart`, `connect-uart`, `disconnect-uart`, `connect-board` and `disconnect-board` (only those this registration placed: when the marker `.uart_hub` matches),
    `%LOCALAPPDATA%\uart_hub\install.json` and `icons.json`, leftovers of the old installer (startup and Start menu shortcuts carrying its own marker, `UartHub*.exe` in the install folder).
    What it keeps: the exe folder, logs and settings (`log_root`; `token`, `config.json` and `state.json` in the hub folder), the `%LOCALAPPDATA%\uart_hub` folder (`prefs.json`, `setup_last.json`).
 4. Report: the hub that was stopped, the skills that were removed, and what remains (exe folder, log location). Tell the user to delete the autostart shortcut in `shell:startup` if they made one, and to delete the exe folder and logs themselves if they no longer need them.
@@ -223,7 +223,7 @@ Ask Claude: "Remove the UART hub as described in INSTALL_UART_HUB.en.md". Claude
 - Changing the execution policy, e.g. `powershell -ExecutionPolicy Bypass`. PowerShell itself isn't needed.
 - Writing startup entries: the `shell:startup` folder, the `HKCU\…\Run` key, Task Scheduler (deleting the old task `\uart_hub` is also up to the user).
 - Removing MotW (Zone.Identifier): `Unblock-File`, `Remove-Item -Stream Zone.Identifier`, overwriting the `:Zone.Identifier` stream. Only tell the user about Properties → 'Unblock'.
-- Running `uart connect` or `uart disconnect` (with or without arguments: a person uses `/connect-uart` and `/disconnect-uart`).
+- Running `uart connect` or `uart disconnect` (with or without arguments: a person uses `/connect-uart`, `/disconnect-uart`, `/connect-board` and `/disconnect-board`).
 - Adding `--allow-downgrade` without asking the user.
 - Running again or trying other ways to hide a failure. Apart from the one retry given above, report and wait for the user to decide.
 

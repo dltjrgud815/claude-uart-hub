@@ -13,7 +13,7 @@ set -u
 d="$HOME/.claude/skills/uart"
 m="$d/.uart_hub"
 x="$HOME/.claude/skills"
-extras='connect-uart disconnect-uart'
+extras='connect-uart disconnect-uart connect-board disconnect-board'
 made=''
 cleanup() {
   rm -f "$d"/.uart_hub_new_*
@@ -43,7 +43,7 @@ write)
   while read -r name mode b64; do
     case "$name" in
       SKILL.md|uart|.uart_hub) dst="$d/.uart_hub_new_$name"; n=$((n + 1)) ;;
-      connect-uart/SKILL.md|connect-uart/.uart_hub|disconnect-uart/SKILL.md|disconnect-uart/.uart_hub)
+      connect-uart/SKILL.md|connect-uart/.uart_hub|disconnect-uart/SKILL.md|disconnect-uart/.uart_hub|connect-board/SKILL.md|connect-board/.uart_hub|disconnect-board/SKILL.md|disconnect-board/.uart_hub)
         e=${name%%/*}; f=${name#*/}
         case " $skipx " in *" $e "*) continue ;; esac
         if [ ! -d "$x/$e" ]; then mkdir -p "$x/$e" || { echo err=mkdir; cleanup; exit 5; }; made="$made $e"; fi
@@ -80,7 +80,7 @@ remove)
   id=${2:-}
   [ -n "$id" ] || { echo err=no_id; exit 2; }
   ex=''
-  rmx() {   # 같은 install_id 표시의 connect-uart·disconnect-uart
+  rmx() {   # 같은 install_id 표시의 extras(connect-uart·disconnect-uart·connect-board·disconnect-board)
     for e in $extras; do
       mx="$x/$e/.uart_hub"
       [ -f "$mx" ] || continue

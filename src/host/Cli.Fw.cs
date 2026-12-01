@@ -343,8 +343,8 @@ namespace UartHub
                 c.Route = "usb";
                 c.Usb = prof.UsbUpdateFor(c.Board);
                 if (c.Usb == null)
-                    throw FwQuit(c, 106, "rejected", "route", L.T("lan 이 꺼져 있고 보드에 맞는 usb_update 규칙도 없음 — LAN 통로를 켜거나(/connect-uart COMx lan) USB 규칙을 추가",
-                                                                "lan is off and no usb_update rule matches the board — turn on the LAN path (/connect-uart COMx lan) or add a USB rule"));
+                    throw FwQuit(c, 106, "rejected", "route", L.T("lan 이 꺼져 있고 보드에 맞는 usb_update 규칙도 없음 — LAN 통로를 켜거나(/connect-board COMx) USB 규칙을 추가",
+                                                                "lan is off and no usb_update rule matches the board — turn on the LAN path (/connect-board COMx) or add a USB rule"));
                 if (FwPlan.StageConflict(c.Stage, c.Dest))
                     throw FwQuit(c, 106, "rejected", "route", L.T("usb_update.stage_dir(" + c.Stage + ")가 fw.dest_dir(" + c.Dest + ")와 같거나 그 위 — 프로필 수정 필요", "usb_update.stage_dir (" + c.Stage + ") equals or contains fw.dest_dir (" + c.Dest + ") — fix the profile"));
                 c.Park = c.Stage;

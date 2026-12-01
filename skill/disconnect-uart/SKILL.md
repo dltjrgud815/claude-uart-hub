@@ -1,6 +1,6 @@
 ---
 name: disconnect-uart
-description: UART 허브가 잡은 보드 케이블 COM 포트를 놓는다(MobaXterm 같은 다른 프로그램이 그 COM 을 다시 쓸 수 있게). 사용자가 /disconnect-uart COMx 로만 부른다.
+description: UART 허브가 잡은 보드 케이블 COM 포트를 놓는다(MobaXterm 같은 다른 프로그램이 그 COM 을 다시 쓸 수 있게) — UART 만(LAN 통로 등록은 그대로, 보드 LAN 까지 내리려면 /disconnect-board). 사용자가 /disconnect-uart COMx 로만 부른다.
 disable-model-invocation: true
 argument-hint: "COMx"
 ---
@@ -16,6 +16,7 @@ argument-hint: "COMx"
 - **Bash 도구 timeout 은 180000 ms(180초) 이상**으로 준다.
 - `$ARGUMENTS` 가 비어 있으면 실행하지 말고 "끊을 COM 을 함께 적어 주세요(예: `/disconnect-uart COM8`)"라고 답한다.
 - 한 번만 실행한다. 실패해도 다른 방법(`uart cable …`, `uart hub stop`)을 쓰지 않는다.
+- COM 만 놓는다. LAN 통로 등록은 그대로이고(다시 연결하면 이어서 씀), 허브가 UART 를 못 쓰는 동안 LAN 관리는 멈춘다(보드의 LAN 은 재부팅 때까지 남음). 보드 LAN 까지 내리고 등록을 풀려면 `/disconnect-board COMx`.
 
 ## 결과 알리기 (`status` 기준)
 
@@ -26,4 +27,4 @@ argument-hint: "COMx"
 | `hub_down` (103) | `error` 그대로 |
 | `rejected` (106) | `error` 그대로 |
 
-다시 연결하려면 사용자가 `/connect-uart COMx` 를 입력한다.
+다시 연결하려면 사용자가 `/connect-uart COMx`(UART 만) 또는 `/connect-board COMx`(UART + LAN)를 입력한다.

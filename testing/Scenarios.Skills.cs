@@ -180,6 +180,13 @@ namespace UartHub.Testing
             };
             var miss = need.Where(n => !st.Contains(n.Text)).Select(n => n.What).ToList();
             ctx.Check(miss.Count == 0, "SKILL.md 필수 내용 " + need.Length + "개" + (miss.Count > 0 ? " — 빠짐: " + string.Join(", ", miss) : ""));
+            // 참고 문서(SkillsDeployer.Docs — 필요할 때만 Read): 모두 놓였고 SKILL.md 가 가리킴, CR 0·금지 문자열 0, 출력 줄이기 규칙(토큰)
+            var docs = SkillsDeployer.Docs.ToDictionary(d => d, d => File.Exists(Path.Combine(win, d)) ? File.ReadAllBytes(Path.Combine(win, d)) : null);
+            ctx.Check(docs.All(kv => kv.Value != null && kv.Value.Length > 0 && Cr(kv.Value) == 0 && st.Contains("`" + kv.Key + "`")
+                                     && Forbidden.All(f => Utf8.GetString(kv.Value).IndexOf(f, StringComparison.OrdinalIgnoreCase) < 0)),
+                      "참고 문서 " + string.Join("·", SkillsDeployer.Docs) + ": 놓임·SKILL.md 가 가리킴·CR 0·금지 문자열 0");
+            ctx.Check(st.Contains("--full") && st.Contains("out_lines") && st.Contains("| tail -n 50") && Utf8.GetString(docs["aging.md"]).Contains("--after"),
+                      "출력 줄이기 규칙(--full·out_lines·보드 쪽 tail) · 감시 다시 걸기는 --after");
 
             var lines = ut.Split('\n');
             string expLine = "UART_HUB_EXE_DEFAULT='" + r.InstalledExe + "'";
@@ -194,7 +201,9 @@ namespace UartHub.Testing
 
             string wh = Path.Combine(r.Root, "fake_wsl", "home", "Ubuntu-R1", ".claude", "skills", "uart");
             ctx.Check(File.Exists(Path.Combine(wh, "SKILL.md")) && File.ReadAllBytes(Path.Combine(wh, "SKILL.md")).SequenceEqual(skill)
-                      && File.ReadAllBytes(Path.Combine(wh, "uart")).SequenceEqual(uart), "가짜 WSL 배포판 Ubuntu-R1: SKILL.md·uart 가 Windows 와 같은 바이트");
+                      && File.ReadAllBytes(Path.Combine(wh, "uart")).SequenceEqual(uart)
+                      && docs.All(kv => File.Exists(Path.Combine(wh, kv.Key)) && File.ReadAllBytes(Path.Combine(wh, kv.Key)).SequenceEqual(kv.Value)),
+                      "가짜 WSL 배포판 Ubuntu-R1: SKILL.md·uart·참고 문서가 Windows 와 같은 바이트");
             var wm = P(File.ReadAllText(Path.Combine(wh, ".uart_hub")));
             ctx.Check(J.S(wm, "install_id") == id && J.S(wm, "version") == Hub.Version && J.S(wm, "env") == "wsl", "WSL .uart_hub: 같은 install_id·version, env wsl");
             string ops = File.ReadAllText(Path.Combine(r.Root, "fake_wsl", "ops.log"));

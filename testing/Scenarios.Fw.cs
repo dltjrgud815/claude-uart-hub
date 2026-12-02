@@ -144,6 +144,28 @@ namespace UartHub.Testing
             var cfg = Config.Parse("{ \"cables\": { \"A1\": { \"fw_lock\": true }, \"B2\": { \"alias\": \"b\", \"fw_auto\": true, \"fw_cfg\": \"cfg_evb_x_2g\" } } }");
             ctx.Check(cfg.Cables["A1"].FwLock && !cfg.Cables["B2"].FwLock && !cfg.Cables["A1"].FwAuto && cfg.Cables["B2"].FwAuto && cfg.Cables["A1"].FwCfg == null && cfg.Cables["B2"].FwCfg == "cfg_evb_x_2g",
                       "cables.<id>.fw_lock·fw_auto·fw_cfg 읽기(없으면 false·null)");
+
+            // ---- 트레이 자동 굽기 항목 상태(Supervisor.FwAutoState): 규칙 있는 보드만 보이고, 규칙이 없어도 켜져 있으면 끄기용으로 보인다
+            var fwProf = ProductProfile.Parse(WithFw("cfg", "\"cfg_evb_x_1g\""));
+            string cfgPath = System.IO.Path.Combine(ctx.Dir, "fwauto_config.json");
+            System.IO.File.WriteAllText(cfgPath, "﻿{ \"cables\": { \"A1\": { \"fw_auto\": true }, \"B2\": { \"fw_lock\": true }, \"C3\": {} } }");
+            ctx.Check(Supervisor.FwAutoState(cfgPath, fwProf, "evb-x", "a1") == (true, false, true), "규칙 있는 보드 + fw_auto(대소문자 다른 id) → (켜짐, 잠김 아님, 규칙)");
+            ctx.Check(Supervisor.FwAutoState(cfgPath, fwProf, "evb-x", "B2") == (false, true, true), "fw_lock → 잠김");
+            ctx.Check(Supervisor.FwAutoState(cfgPath, fwProf, "evb-x", "C3") == (false, false, true) && Supervisor.FwAutoState(cfgPath, fwProf, "evb-x", "Z9") == (false, false, true), "설정 없는 케이블 → 꺼짐");
+            ctx.Check(Supervisor.FwAutoState(cfgPath, fwProf, "evb-y", "C3") == null && Supervisor.FwAutoState(cfgPath, fwProf, null, "C3") == null && Supervisor.FwAutoState(cfgPath, ProductProfile.Generic, "evb-x", "C3") == null,
+                      "규칙 없는 보드·보드 이름 모름·일반 프로필 + 꺼짐 → 숨김");
+            ctx.Check(Supervisor.FwAutoState(cfgPath, fwProf, "evb-y", "A1") == (true, false, false) && Supervisor.FwAutoState(cfgPath, ProductProfile.Generic, null, "A1") == (true, false, false),
+                      "규칙이 없어도 fw_auto 가 켜져 있으면 끄기용으로 보임(규칙 없음)");
+            string badProfPath = System.IO.Path.Combine(ctx.Dir, "bad_profile.json");
+            System.IO.File.WriteAllText(badProfPath, "{ \"fw\": [ { \"board_re\": \"^evb-x$\" } ] }");
+            var badProf = ProductProfile.Load(badProfPath);
+            ctx.Check(badProf.Error != null && Supervisor.FwAutoState(cfgPath, badProf, "evb-x", "C3") == null && Supervisor.FwAutoState(cfgPath, badProf, "evb-x", "A1") == (true, false, false),
+                      "프로필 오류면 규칙 없음으로 봄(꺼져 있으면 숨김, 켜져 있으면 끄기용)");
+            ctx.Check(Supervisor.FwAutoState(System.IO.Path.Combine(ctx.Dir, "none.json"), fwProf, "evb-x", "A1") == (false, false, true), "config.json 이 없으면 꺼짐");
+            System.IO.File.WriteAllText(cfgPath, "{ \"cables\": { \"A1\": { \"fw_auto\": \"yes\" } } }");
+            ctx.Check(Supervisor.FwAutoState(cfgPath, fwProf, "evb-x", "A1") == null, "config.json 이 틀리면 숨김");
+            System.IO.File.WriteAllText(cfgPath, "{ \"cables\": ");
+            ctx.Check(Supervisor.FwAutoState(cfgPath, fwProf, "evb-x", "A1") == null && Supervisor.FwAutoState(cfgPath, fwProf, "evb-x", null) == null, "JSON 이 깨졌거나 케이블 id 가 없으면 숨김");
             ctx.Check(CfgErr("{ \"cables\": { \"A1\": { \"fw_lock\": \"yes\" } } }") is string c1 && c1.Contains("fw_lock"), "fw_lock 이 true/false 가 아니면 오류");
             ctx.Check(CfgErr("{ \"cables\": { \"A1\": { \"fw_auto\": 1 } } }") is string c2 && c2.Contains("fw_auto"), "fw_auto 가 true/false 가 아니면 오류");
             foreach (var bad in new[] { "\"a b\"", "\"../x\"", "true" })

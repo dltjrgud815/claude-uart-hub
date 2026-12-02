@@ -13,7 +13,8 @@
 //     "uboot_prompt_re": "^evb: ",
 //     "event_patterns": { "app_error": ["APPFAULT\\((?!(?i:BA\\)\\(000f\\)))"] },   // 종류마다 일반 기본 패턴에 더한다
 //     "app_codes": [ { "re": "APPFAULT\\([^)\\s]*\\)" }, { "re": "(?i)app_wdt", "code": "WDT" } ], // 앱 오류 txt 이름의 코드
-//     "usb_update": [ { "board_re": "^evb-a$", … } ]       // `uart fw` 규칙(보드마다, 아래 UsbUpdateRule)
+//     "usb_update": [ { "board_re": "^evb-a$", … } ],      // `uart fw` 규칙(보드마다, 아래 UsbUpdateRule)
+//     "fw_nand": [ { "board_re": "^evb-a$", … } ]          // `uart fw <포트> <빌드 폴더>` — 파티션 이미지 여러 개를 보드 updater 로 굽기(아래 FwNandRule)
 //   }
 using System;
 using System.Collections.Generic;
@@ -83,6 +84,41 @@ namespace UartHub
             public Regex Board;
         }
 
+        /// <summary>
+        /// `uart fw <포트> <빌드 폴더|그 안의 파일>` 규칙 하나(빌드 결과의 파티션 이미지 여러 개를 보드 updater 로 굽기) — 보드 이름(board_re)이 맞는 케이블에 쓴다.
+        ///   cfg · cfg_file_re   FwRule 과 같음(빌드 폴더에서 구성 이름을 읽어 대조)
+        ///   files               폴더를 주면 올리는 파일 이름(빌드 폴더 바로 아래) · parts = --parts 이름 → 파일 이름
+        ///   single_modes        파일 하나만 넣을 때 그 파일 → updater 인자(있으면 그 모드, 없으면 다중 모드) · multi_needs_any = 다중 모드면 이 중 하나는 있어야 함
+        ///   loader_file         --loader 일 때만 더하는 파일(빌드 폴더 기준 상대 경로, 보드에는 이름만)
+        ///   never_files · never_re   올리지 않고, dest_dir 에 있으면 시작하지 않는 이름(다음 부팅이나 updater 가 다르게 동작하는 트리거)
+        ///   dest_dir            updater 가 읽는 폴더 · tools_check · idle_check = 보드 점검 명령(rc 0 이어야 시작)
+        ///   write_prepare · write_check · write_cmd · dry_run_args · done_re · fail_re · write_timeout_s   쓰기(보드 스크립트가 write_cmd 를 백그라운드로 띄우고 로그를
+        ///                       grep -E 로 본다 — done_re·fail_re 는 POSIX ERE 로도 같은 뜻이어야 함) · write_restore = dry-run 뒤 write_prepare 되돌리기
+        ///   dry_run_args        --dry-run 에 붙이는 updater 인자(없으면 --dry-run 을 거절 — 빠지면 실제로 쓴다) · dry_run_check = 보드 updater 가 그 인자를 아는지(rc 0)
+        ///   recovery_off        dry-run 이 실패로 끝났을 때 updater 가 켜 둔 복구 표시를 끄는 명령(있으면)
+        ///   SD(FAT)는 이름의 대소문자를 가리지 않으므로 dest_dir 에 남은 이름은 대소문자 무시로 비교한다
+        ///   reboot_cmd · version_cmd · boot_marker_re · update_timeout_s   쓴 뒤 재부팅·버전 확인
+        /// </summary>
+        public sealed class FwNandRule
+        {
+            public string BoardRe, Cfg, CfgFileRe, LoaderFile, DestDir, WritePrepare, WriteCheck, WriteRestore, WriteCmd, DryRunArgs, DryRunCheck, RecoveryOff, DoneRe, FailRe, NeverRe;
+            public string ToolsCheck = "true", IdleCheck = "true", RebootCmd = "sync;reboot -f", VersionCmd = "cat /proc/version", BootMarkerRe = "";
+            public IReadOnlyList<string> Files = Array.Empty<string>(), NeverFiles = Array.Empty<string>(), MultiNeedsAny = Array.Empty<string>();
+            public IReadOnlyDictionary<string, string> Parts = new Dictionary<string, string>(), SingleModes = new Dictionary<string, string>();
+            public int WriteTimeoutS = 300, UpdateTimeoutS = 240;
+            public Regex Board, CfgFile, Done, Fail, Never;
+            /// <summary>loader_file 의 파일 이름(보드에 놓는 이름). 없으면 null.</summary>
+            public string LoaderName => LoaderFile == null ? null : LoaderFile.Substring(LoaderFile.LastIndexOf('/') + 1);
+            /// <summary>dest_dir 에 있으면 시작하지 않는 이름인가(never_files·never_re, 대소문자 무시 — FAT).</summary>
+            public bool IsNever(string name)
+            {
+                if (NeverFiles.Contains(name, StringComparer.OrdinalIgnoreCase)) return true;
+                try { return Never != null && Never.IsMatch(name); } catch (RegexMatchTimeoutException) { return true; }
+            }
+            /// <summary>올리는 이미지 이름(files·로더)인가(대소문자 무시 — FAT).</summary>
+            public bool IsImage(string name) => Files.Contains(name, StringComparer.OrdinalIgnoreCase) || (LoaderName != null && string.Equals(name, LoaderName, StringComparison.OrdinalIgnoreCase));
+        }
+
         public string Name { get; private set; }
         /// <summary>읽은 파일(프로필이 없으면 null).</summary>
         public string Path { get; private set; }
@@ -95,6 +131,19 @@ namespace UartHub
         public IReadOnlyList<AppCodeRule> AppCodes { get; private set; } = Array.Empty<AppCodeRule>();
         public IReadOnlyList<UsbUpdateRule> UsbUpdate { get; private set; } = Array.Empty<UsbUpdateRule>();
         public IReadOnlyList<FwRule> Fw { get; private set; } = Array.Empty<FwRule>();
+        public IReadOnlyList<FwNandRule> FwNand { get; private set; } = Array.Empty<FwNandRule>();
+
+        /// <summary>이 보드의 fw_nand 규칙(순서대로 처음 맞은 것). 없으면 null.</summary>
+        public FwNandRule FwNandFor(string board)
+        {
+            if (string.IsNullOrEmpty(board)) return null;
+            foreach (var r in FwNand)
+            {
+                try { if (r.Board.IsMatch(board)) return r; }
+                catch (RegexMatchTimeoutException) { }
+            }
+            return null;
+        }
 
         /// <summary>이 보드의 fw 규칙(순서대로 처음 맞은 것). 없으면 null.</summary>
         public FwRule FwFor(string board)
@@ -280,6 +329,17 @@ namespace UartHub
                             }
                             r.Fw = frules;
                             break;
+                        case "fw_nand":
+                            if (p.Value.ValueKind != JsonValueKind.Array) { errs.Add(L.T("fw_nand: 배열이어야 함", "fw_nand: must be an array")); break; }
+                            int ni = 0;
+                            var nrules = new List<FwNandRule>();
+                            foreach (var x in p.Value.EnumerateArray())
+                            {
+                                var rule = ParseFwNand(x, "fw_nand[" + ni++ + "]", errs);
+                                if (rule != null) nrules.Add(rule);
+                            }
+                            r.FwNand = nrules;
+                            break;
                         case "usb_lan":
                             if (p.Value.ValueKind != JsonValueKind.Array) { errs.Add(L.T("usb_lan: 배열이어야 함", "usb_lan: must be an array")); break; }
                             int li = 0;
@@ -292,10 +352,19 @@ namespace UartHub
                             r.UsbLan = lrules;
                             break;
                         default:
-                            errs.Add(L.T("알 수 없는 키 '" + p.Name + "'(name|loader_marker_re|boot_re|uboot_prompt_re|event_patterns|app_codes|fw|usb_update|usb_lan)", "unknown key '" + p.Name + "' (name|loader_marker_re|boot_re|uboot_prompt_re|event_patterns|app_codes|fw|usb_update|usb_lan)"));
+                            errs.Add(L.T("알 수 없는 키 '" + p.Name + "'(name|loader_marker_re|boot_re|uboot_prompt_re|event_patterns|app_codes|fw|fw_nand|usb_update|usb_lan)", "unknown key '" + p.Name + "' (name|loader_marker_re|boot_re|uboot_prompt_re|event_patterns|app_codes|fw|fw_nand|usb_update|usb_lan)"));
                             break;
                     }
                 }
+                // 같은 보드(board_re 글자 그대로 같음)의 fw.file_re 가 fw_nand 이미지 이름에도 맞으면 그 파일이 어느 방식으로 갈지 모호하다
+                foreach (var f in r.Fw)
+                    foreach (var n in r.FwNand.Where(n => n.BoardRe == f.BoardRe))
+                        foreach (var name in n.Files.Concat(n.LoaderName != null ? new[] { n.LoaderName } : Array.Empty<string>()))
+                        {
+                            bool hit;
+                            try { hit = f.File.IsMatch(name); } catch (RegexMatchTimeoutException) { hit = true; }
+                            if (hit) errs.Add(L.T("fw.file_re 가 같은 보드(" + f.BoardRe + ")의 fw_nand 이미지 이름에도 맞음: " + name, "fw.file_re also matches a fw_nand image name of the same board (" + f.BoardRe + "): " + name));
+                        }
                 if (errs.Count > 0) throw new ProfileException(string.Join("; ", errs));
                 var merged = new Dictionary<string, string[]>(StringComparer.Ordinal);
                 foreach (var kv in EventKinds.GenericDefaults)
@@ -409,6 +478,142 @@ namespace UartHub
         }
 
         static readonly Regex SafeIface = new Regex(@"^[a-z][a-z0-9]{0,14}$", RegexOptions.CultureInvariant);
+        /// <summary>보드 셸에 그대로 넣어도 되는 파일 이름(FwPlan.SafeName 과 같은 규칙).</summary>
+        static readonly Regex SafeFile = new Regex(@"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$", RegexOptions.CultureInvariant);
+        /// <summary>dry_run_args: 셸에 그대로 이어 붙는 updater 인자.</summary>
+        static readonly Regex DryArgs = new Regex(@"^[A-Za-z0-9][A-Za-z0-9 ._=-]{0,63}$", RegexOptions.CultureInvariant);
+        /// <summary>--parts 이름 · updater 모드 인자.</summary>
+        static readonly Regex SafeWord = new Regex(@"^[a-z0-9][a-z0-9._-]{0,31}$", RegexOptions.CultureInvariant);
+
+        static FwNandRule ParseFwNand(JsonElement x, string w, List<string> errs)
+        {
+            if (x.ValueKind != JsonValueKind.Object) { errs.Add(L.T(w + ": 객체여야 함", w + ": must be an object")); return null; }
+            var r = new FwNandRule();
+            int before = errs.Count;
+            string Str(JsonProperty f)
+            {
+                string v = f.Value.ValueKind == JsonValueKind.String ? f.Value.GetString() : null;
+                if (v != null && v.Trim().Length > 0 && v.IndexOfAny(new[] { '\r', '\n' }) < 0) return v;
+                errs.Add(L.T(w + "." + f.Name + ": 비어 있지 않은 한 줄 문자열이어야 함", w + "." + f.Name + ": must be a non-empty one-line string"));
+                return null;
+            }
+            // 보드 명령: 제어문자 없음(Arbiter 와 같은 규칙). run 으로 보내는 것은 허브가 덧붙이는 글자까지 900B 안에 들게 이스케이프 뒤 700B 까지.
+            // 쓰기 스크립트(write_prepare·write_check·write_cmd)는 파일로 올리므로 길이 제한 없음
+            string Cmd(JsonProperty f, bool viaRun)
+            {
+                string v = Str(f);
+                if (v == null) return null;
+                if (v.Any(ch => ch < 0x20 || ch == 0x7f)) { errs.Add(L.T(w + "." + f.Name + ": 제어문자(탭 포함)를 쓸 수 없음", w + "." + f.Name + ": control characters (tab included) are not allowed")); return null; }
+                if (viaRun && System.Text.Encoding.UTF8.GetByteCount(v.Replace("'", "'\\''")) > 700) { errs.Add(L.T(w + "." + f.Name + ": 너무 김(이스케이프 뒤 700B 까지)", w + "." + f.Name + ": too long (up to 700 B after escaping)")); return null; }
+                return v;
+            }
+            int Int(JsonProperty f, int lo, int hi, int dflt)
+            {
+                if (f.Value.ValueKind == JsonValueKind.Number && f.Value.TryGetInt32(out int n) && n >= lo && n <= hi) return n;
+                errs.Add(L.T(w + "." + f.Name + ": " + lo + "~" + hi + " 정수", w + "." + f.Name + ": integer " + lo + "-" + hi));
+                return dflt;
+            }
+            List<string> Names(JsonProperty f)
+            {
+                var l = new List<string>();
+                if (f.Value.ValueKind != JsonValueKind.Array) { errs.Add(L.T(w + "." + f.Name + ": 배열이어야 함", w + "." + f.Name + ": must be an array")); return l; }
+                foreach (var e in f.Value.EnumerateArray())
+                {
+                    string v = e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+                    if (v == null || !SafeFile.IsMatch(v)) { errs.Add(L.T(w + "." + f.Name + ": 파일 이름은 영문·숫자로 시작하는 영문·숫자·. _ + - 만", w + "." + f.Name + ": file names of letters, digits, . _ + - starting with a letter or digit")); continue; }
+                    if (l.Contains(v)) { errs.Add(L.T(w + "." + f.Name + ": 같은 이름이 두 번: " + v, w + "." + f.Name + ": duplicate name: " + v)); continue; }
+                    l.Add(v);
+                }
+                return l;
+            }
+            Dictionary<string, string> Map(JsonProperty f, Regex key, Regex val)
+            {
+                var d = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (f.Value.ValueKind != JsonValueKind.Object) { errs.Add(L.T(w + "." + f.Name + ": 객체여야 함", w + "." + f.Name + ": must be an object")); return d; }
+                foreach (var e in f.Value.EnumerateObject())
+                {
+                    string v = e.Value.ValueKind == JsonValueKind.String ? e.Value.GetString() : null;
+                    if (!key.IsMatch(e.Name) || v == null || !val.IsMatch(v)) { errs.Add(L.T(w + "." + f.Name + ": 잘못된 항목 '" + e.Name + "'", w + "." + f.Name + ": invalid entry '" + e.Name + "'")); continue; }
+                    d[e.Name] = v;
+                }
+                return d;
+            }
+            foreach (var f in x.EnumerateObject())
+            {
+                switch (f.Name)
+                {
+                    case "board_re": r.BoardRe = Str(f); break;
+                    case "cfg": r.Cfg = Str(f); break;
+                    case "cfg_file_re": r.CfgFileRe = Str(f); break;
+                    case "files": r.Files = Names(f); break;
+                    case "parts": r.Parts = Map(f, SafeWord, SafeFile); break;
+                    case "single_modes": r.SingleModes = Map(f, SafeFile, SafeWord); break;
+                    case "multi_needs_any": r.MultiNeedsAny = Names(f); break;
+                    case "loader_file": r.LoaderFile = Str(f); break;
+                    case "never_files": r.NeverFiles = Names(f); break;
+                    case "never_re": r.NeverRe = Str(f); break;
+                    case "dest_dir": r.DestDir = Str(f); break;
+                    case "tools_check": r.ToolsCheck = Cmd(f, true); break;
+                    case "idle_check": r.IdleCheck = Cmd(f, true); break;
+                    case "write_prepare": r.WritePrepare = Cmd(f, false); break;
+                    case "write_check": r.WriteCheck = Cmd(f, false); break;
+                    case "write_restore": r.WriteRestore = Cmd(f, true); break;
+                    case "write_cmd": r.WriteCmd = Cmd(f, false); break;
+                    case "dry_run_args":
+                        r.DryRunArgs = Str(f);
+                        if (r.DryRunArgs != null && !DryArgs.IsMatch(r.DryRunArgs)) { errs.Add(L.T(w + ".dry_run_args: 영문·숫자·공백·. _ = - 만(64자까지)", w + ".dry_run_args: letters, digits, spaces, . _ = - only (up to 64)")); r.DryRunArgs = null; }
+                        break;
+                    case "dry_run_check": r.DryRunCheck = Cmd(f, true); break;
+                    case "recovery_off": r.RecoveryOff = Cmd(f, true); break;
+                    case "done_re": r.DoneRe = Str(f); break;
+                    case "fail_re": r.FailRe = Str(f); break;
+                    case "write_timeout_s": r.WriteTimeoutS = Int(f, 30, 3600, 300); break;
+                    case "reboot_cmd":
+                        r.RebootCmd = Cmd(f, true);
+                        if (r.RebootCmd != null && TxToken.IsMatch(r.RebootCmd)) { errs.Add(L.T(w + ".reboot_cmd: {ENTER} 같은 토큰을 쓸 수 없음(send 로 보냄)", w + ".reboot_cmd: tokens such as {ENTER} are not allowed (sent with send)")); r.RebootCmd = null; }
+                        break;
+                    case "version_cmd": r.VersionCmd = Cmd(f, true); break;
+                    case "boot_marker_re": r.BootMarkerRe = Str(f); break;
+                    case "update_timeout_s": r.UpdateTimeoutS = Int(f, 60, 3600, 240); break;
+                    default: errs.Add(L.T(w + ": 알 수 없는 키 '" + f.Name + "'", w + ": unknown key '" + f.Name + "'")); break;
+                }
+            }
+            foreach (var k in new[] { "board_re", "cfg", "cfg_file_re", "files", "dest_dir", "write_cmd", "done_re" })
+                if (!x.TryGetProperty(k, out _)) errs.Add(L.T(w + "." + k + ": 없음(꼭 필요)", w + "." + k + ": missing (required)"));
+            if (x.TryGetProperty("files", out _) && r.Files.Count == 0) errs.Add(L.T(w + ".files: 비어 있음", w + ".files: empty"));
+            if (r.BoardRe != null) CheckRe(errs, w + ".board_re", r.BoardRe);
+            if (r.Cfg != null && !CfgName.IsMatch(r.Cfg)) errs.Add(L.T(w + ".cfg: 영문·숫자로 시작하는 영문·숫자·_ . - 이름(128자까지)", w + ".cfg: a name of letters, digits, _ . - starting with a letter or digit (up to 128)"));
+            if (r.CfgFileRe != null && CheckRe(errs, w + ".cfg_file_re", r.CfgFileRe) && new Regex(r.CfgFileRe).GetGroupNumbers().Length < 2)
+                errs.Add(L.T(w + ".cfg_file_re: 구성 이름을 담는 묶음 ( ) 이 하나 있어야 함", w + ".cfg_file_re: needs one capture group ( ) for the configuration name"));
+            foreach (var (k, v) in new[] { ("done_re", r.DoneRe), ("fail_re", r.FailRe), ("never_re", r.NeverRe), ("boot_marker_re", r.BootMarkerRe) })
+                if (!string.IsNullOrEmpty(v)) CheckRe(errs, w + "." + k, v);
+            if (r.DestDir != null && (!SafeDir.IsMatch(r.DestDir) || r.DestDir.Split('/').Contains("..") || r.DestDir.Split('/').Contains(".")))
+                errs.Add(L.T(w + ".dest_dir: 두 단계 이상의 절대 경로(영문·숫자·_ . - 만, '..' 없음)", w + ".dest_dir: absolute path of two or more levels (letters, digits, _ . - only, no '..')"));
+            bool loaderOk = r.LoaderFile != null && !r.LoaderFile.StartsWith("/", StringComparison.Ordinal) && r.LoaderFile.Split('/').All(seg => SafeFile.IsMatch(seg));
+            if (r.LoaderFile != null && !loaderOk)
+                errs.Add(L.T(w + ".loader_file: 빌드 폴더 기준 상대 경로(영문·숫자·. _ + - 이름, '..' 없음)", w + ".loader_file: a path relative to the build folder (names of letters, digits, . _ + -, no '..')"));
+            string ln = loaderOk ? r.LoaderName : null;
+            var known = new HashSet<string>(r.Files, StringComparer.Ordinal);
+            if (ln != null) known.Add(ln);
+            if (ln != null && r.Files.Contains(ln)) errs.Add(L.T(w + ".loader_file: files 에 같은 이름이 있음(로더는 --loader 일 때만): " + ln, w + ".loader_file: the same name is in files (the loader goes only with --loader): " + ln));
+            foreach (var n in r.NeverFiles.Where(n => known.Contains(n, StringComparer.OrdinalIgnoreCase))) errs.Add(L.T(w + ".never_files: 올리는 파일과 겹침: " + n, w + ".never_files: overlaps a file to upload: " + n));
+            if (!string.IsNullOrEmpty(r.NeverRe))
+            {
+                Regex nr = null;
+                try { nr = new Regex(r.NeverRe, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)); } catch (ArgumentException) { }
+                if (nr != null) foreach (var n in known.Where(k => nr.IsMatch(k))) errs.Add(L.T(w + ".never_re: 올리는 파일 이름에도 맞음: " + n, w + ".never_re: also matches a file to upload: " + n));
+            }
+            foreach (var kv in r.Parts.Where(kv => !r.Files.Contains(kv.Value))) errs.Add(L.T(w + ".parts." + kv.Key + ": files 에 없는 파일 " + kv.Value, w + ".parts." + kv.Key + ": file not in files: " + kv.Value));
+            foreach (var k in r.SingleModes.Keys.Where(k => !known.Contains(k))) errs.Add(L.T(w + ".single_modes: files·loader_file 에 없는 파일 " + k, w + ".single_modes: file not in files or loader_file: " + k));
+            foreach (var n in r.MultiNeedsAny.Where(n => !known.Contains(n))) errs.Add(L.T(w + ".multi_needs_any: files·loader_file 에 없는 파일 " + n, w + ".multi_needs_any: file not in files or loader_file: " + n));
+            if (errs.Count > before) return null;
+            r.Board = new Regex(r.BoardRe, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+            r.CfgFile = new Regex(r.CfgFileRe, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+            r.Done = new Regex(r.DoneRe, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+            if (!string.IsNullOrEmpty(r.FailRe)) r.Fail = new Regex(r.FailRe, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+            if (!string.IsNullOrEmpty(r.NeverRe)) r.Never = new Regex(r.NeverRe, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200));   // FAT: 대소문자 무시
+            return r;
+        }
 
         static UsbLanRule ParseUsbLan(JsonElement x, string w, List<string> errs)
         {

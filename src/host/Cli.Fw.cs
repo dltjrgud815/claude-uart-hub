@@ -12,6 +12,7 @@
 //   업데이트 재부팅: boot_marker_re 두 번(업그레이드 부팅·끝난 뒤 재부팅) → 버전·트리거 파일 남았는지 확인.
 //   --check: 확인 창·재부팅 없이 앞의 점검만(규칙·잠금·파일·md5·구성·경로·보드 버전·여유 공간).
 //   보드 명령은 코어의 run·send·wait·reboot·lan 을 그대로 쓴다(사람 우선 규칙이 그대로 적용 — 사람이 치고 있으면 101 로 멈춘다).
+//   빌드 폴더(또는 fw_nand 이미지 파일)를 주면 Cli.FwNand.cs 의 경로(제품 프로필 fw_nand — 파티션 이미지를 보드 updater 로 굽기)로 간다.
 //   종료코드: 0 성공 · 100 시간 초과/업데이트 안 됨(not_applied)/LAN 안 올라옴·전송 실패 · 101 사람 사용 중 · 102 케이블 · 103 허브 · 104 md5 불일치 · 106 거부·취소(구성 불일치 포함).
 using System;
 using System.Collections.Generic;
@@ -56,7 +57,7 @@ namespace UartHub
         /// <summary>
         /// 파일 이름 목록(펌웨어 파일과 같은 폴더)에서 빌드 구성 이름: cfgFile 에 맞는 이름의 그룹 1. 구성이 꼭 하나여야 한다 — 없거나 여럿이면 null 과 이유.
         /// </summary>
-        public static string ReleaseCfg(IEnumerable<string> names, Regex cfgFile, out string why)
+        public static string ReleaseCfg(IEnumerable<string> names, Regex cfgFile, out string why, string key = "fw.cfg_file_re")
         {
             var cfgs = new List<string>();
             foreach (var n in names ?? Enumerable.Empty<string>())
@@ -68,15 +69,23 @@ namespace UartHub
             why = null;
             if (cfgs.Count == 1) return cfgs[0];
             why = cfgs.Count == 0
-                ? L.T("파일 옆에 빌드 구성 파일(fw.cfg_file_re " + cfgFile + ")이 없음 — 어떤 구성의 빌드인지 알 수 없어 굽지 않음(빌드 결과 폴더 그대로에서 고를 것)",
-                      "No build configuration file (fw.cfg_file_re " + cfgFile + ") next to the file — the build configuration is unknown, so it is not written (pick the file inside its build output folder)")
+                ? L.T("파일 옆에 빌드 구성 파일(" + key + " " + cfgFile + ")이 없음 — 어떤 구성의 빌드인지 알 수 없어 굽지 않음(빌드 결과 폴더 그대로에서 고를 것)",
+                      "No build configuration file (" + key + " " + cfgFile + ") next to the file — the build configuration is unknown, so it is not written (pick the file inside its build output folder)")
                 : L.T("파일 옆에 구성이 여럿(" + string.Join(", ", cfgs) + ") — 어느 구성의 빌드인지 정할 수 없음", "Several configurations next to the file (" + string.Join(", ", cfgs) + ") — cannot tell which build it is");
             return null;
         }
 
-        /// <summary>ls -1 출력에서 file_re 에 맞는 이름(트리거 위치에 남은 FW 파일 — 다음 부팅이 그것을 굽는다).</summary>
-        public static List<string> Leftovers(IEnumerable<string> lines, Regex file)
-            => (lines ?? Enumerable.Empty<string>()).Select(x => (x ?? "").Trim()).Where(x => x.Length > 0 && SafeMatch(file, x)).ToList();
+        /// <summary>
+        /// ls -1 출력에서 file_re 에 맞는 이름(트리거 위치에 남은 FW 파일 — 다음 부팅이 그것을 굽는다). SD(FAT)는 대소문자를 가리지 않으므로 대소문자 무시로도 맞춰 본다.
+        /// nand(같은 보드의 fw_nand 규칙, dest_dir 이 같을 때)가 있으면 그 이미지·트리거 이름(빌드 폴더 굽기가 남긴 것)도 남은 것으로 본다.
+        /// </summary>
+        public static List<string> Leftovers(IEnumerable<string> lines, Regex file, ProductProfile.FwNandRule nand = null)
+        {
+            Regex ci = null;
+            try { ci = new Regex(file.ToString(), file.Options | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)); } catch (ArgumentException) { }
+            return (lines ?? Enumerable.Empty<string>()).Select(x => (x ?? "").Trim())
+                   .Where(x => x.Length > 0 && (SafeMatch(file, x) || (ci != null && SafeMatch(ci, x)) || (nand != null && (nand.IsImage(x) || nand.IsNever(x))))).Distinct().ToList();
+        }
 
         static bool SafeMatch(Regex r, string s) { try { return r.IsMatch(s); } catch (RegexMatchTimeoutException) { return false; } }
 
@@ -102,7 +111,9 @@ namespace UartHub
 
     public static partial class Cli
     {
-        static readonly string[] FwFlags = { "--check" };
+        static readonly string[] FwFlags = { "--check", "--loader", "--dry-run" };
+        /// <summary>fw 만 받는 값 옵션(빌드 폴더 굽기의 부분 고르기 — Cli.FwNand.cs).</summary>
+        static readonly string[] FwValued = { "--parts" };
         const string FwMnt = "/tmp/uhfw_mnt";
 
         sealed class FwCtx
@@ -118,6 +129,18 @@ namespace UartHub
             public ProductProfile.FwRule Fw;
             public ProductProfile.UsbUpdateRule Usb;
             public ProductProfile.UsbLanRule Lan;
+            // 빌드 폴더 굽기(Cli.FwNand.cs)
+            public ProductProfile.FwNandRule Nand;
+            public List<NandFile> NFiles;
+            public string Mode, Root;
+            public bool DryRun, LoaderOn, Writing, Placed;
+            public int Quiet;
+            public long FreeKb, NeedKb;
+            public double WriteS;
+            public int Boots;
+            public bool NandWritten, RebootSent;
+            public string LeftAfter;
+            public List<string> LogTail;
             public readonly Stopwatch Sw = Stopwatch.StartNew();
             public readonly List<JObj> Steps = new List<JObj>();
             public string P => Port.ToString(CultureInfo.InvariantCulture);
@@ -130,8 +153,21 @@ namespace UartHub
             public string Status, Error;
             public int Exit;
             public long Rc = -1;
+            public bool Rebooted;                       // 보낸 뒤 보드가 재부팅함(run 응답 rebooted)
             public List<string> Out = new List<string>();
             public bool Ok => Status == "ok" && Rc == 0;
+        }
+
+        /// <summary>최선 노력 경로(FwRunQuiet)에서 허브와 통신이 끊겼을 때 — FwQuit 처럼 결과 JSON 을 찍지 않고 빠져나온다.</summary>
+        sealed class FwQuietFail : Exception { }
+
+        /// <summary>최선 노력 run: 허브 통신 실패도 결과(hub_down)로 돌려준다(끝내지 않고, 출력도 하지 않음).</summary>
+        static RunRes FwRunQuiet(FwCtx c, string cmd, int timeoutS)
+        {
+            c.Quiet++;
+            try { return FwRun(c, cmd, timeoutS); }
+            catch (FwQuietFail) { return new RunRes { Status = "hub_down", Exit = 103 }; }
+            finally { c.Quiet--; }
         }
 
         static void FwSay(string msg) => ErrLine("uart fw: " + msg);
@@ -146,6 +182,22 @@ namespace UartHub
         /// <summary>실패로 끝낸다: --json 이면 status·exit·error·failed_step·steps, 아니면 stderr 한 줄. LAN 통로를 잠시 꺼 두었으면 다시 켠다.</summary>
         static Exception FwQuit(FwCtx c, int code, string status, string step, string msg)
         {
+            // 빌드 폴더 실제 굽기에서 NAND 를 이미 쓴 뒤의 실패: "아직 안 씀"처럼 보이면 다시 굽거나 일반 reboot 를 치게 된다 — 상태·안내를 바꾼다
+            bool written = c != null && c.Nand != null && !c.DryRun && c.NandWritten;
+            if (written)
+            {
+                if (!c.RebootSent)
+                {
+                    code = 100; status = "reboot_pending";
+                    msg += L.T(" — NAND 는 이미 썼고(다중 모드면 사용자 영역도 지워짐) 아직 재부팅하지 않았습니다. 다시 굽지 말고 콘솔에서 '" + c.Nand.RebootCmd + "' 로 재부팅하세요",
+                               " — NAND is already written (multi mode also erased the user area) and the board was not rebooted. Do not write again; reboot with '" + c.Nand.RebootCmd + "' on the console");
+                }
+                else
+                {
+                    if (code == 101) code = 100;
+                    msg += L.T(" — NAND 는 이미 썼고 재부팅을 보냈습니다. 다시 굽지 말고 콘솔을 확인하세요", " — NAND is already written and the reboot was sent. Do not write again; check the console");
+                }
+            }
             if (c != null && step != null) FwStep(c, step, false, 0, msg);
             bool resumed = FwLanResume(c);
             if (jsonMode)
@@ -160,11 +212,21 @@ namespace UartHub
                     if (c.Cfg != null) o.Set("cfg", c.Cfg);
                     if (c.Route != null) o.Set("route", c.Route);
                     if (resumed) o.Set("lan_resumed", true);
+                    if (c.Nand != null) o.Set("method", "nand").Set("dry_run", c.DryRun);
+                    if (c.LogTail != null) o.Set("log_tail", c.LogTail.ToArray());
+                    if (c.Writing && !written) o.Set("writing", true);
+                    if (written) o.Set("applied", true).Set("reboot_sent", c.RebootSent).Set("reboot_cmd", c.Nand.RebootCmd);
+                    if (c.Placed && c.NFiles != null && c.Nand != null) o.Set("placed_files", c.NFiles.Select(f => c.Nand.DestDir + "/" + f.Name).ToArray());
                     o.Set("elapsed_s", Math.Round(c.Sw.Elapsed.TotalSeconds, 1)).Set("steps", c.Steps.ToArray());
                 }
                 OutLine(o.ToString());
             }
-            else ErrLine("uart: E" + code + " " + status + (step != null ? " [" + step + "]" : "") + " " + msg + (resumed ? L.T(" (LAN 통로는 다시 켬)", " (LAN path turned back on)") : ""));
+            else
+            {
+                ErrLine("uart: E" + code + " " + status + (step != null ? " [" + step + "]" : "") + " " + msg + (resumed ? L.T(" (LAN 통로는 다시 켬)", " (LAN path turned back on)") : ""));
+                if (c != null && c.Placed && c.NFiles != null && c.Nand != null)
+                    ErrLine(L.T("uart: 보드에 남아 있을 수 있는 파일: ", "uart: files that may still be on the board: ") + string.Join(" ", c.NFiles.Select(f => c.Nand.DestDir + "/" + f.Name)));
+            }
             return new Quit(code);
         }
 
@@ -173,10 +235,11 @@ namespace UartHub
         {
             string req = "{\"argv\":[" + string.Join(",", argv.Select(Json.Str)) + "]}";
             var res = ControlClient.Call(fwControlPort, c.Key, req, 3000, 2000, 10000, -1, out string reply, out string err);
+            if ((res != ControlClient.Result.Ok || string.IsNullOrEmpty(reply)) && c.Quiet > 0) throw new FwQuietFail();
             if (res != ControlClient.Result.Ok || string.IsNullOrEmpty(reply))
                 throw FwQuit(c, 103, "hub_down", null, L.T("허브 코어와 통신 실패(" + res + (err != null ? ": " + err : "") + ")", "Hub core communication failed (" + res + (err != null ? ": " + err : "") + ")"));
             try { using var d = JsonDocument.Parse(reply); return d.RootElement.Clone(); }
-            catch (JsonException) { throw FwQuit(c, 103, "hub_down", null, L.T("허브 응답을 해석할 수 없음", "Cannot parse the hub reply")); }
+            catch (JsonException) { if (c.Quiet > 0) throw new FwQuietFail(); throw FwQuit(c, 103, "hub_down", null, L.T("허브 응답을 해석할 수 없음", "Cannot parse the hub reply")); }
         }
         static int fwControlPort;
 
@@ -196,6 +259,7 @@ namespace UartHub
             var e = FwCore(c, "run", c.P, cmd, "--timeout", timeoutS.ToString(CultureInfo.InvariantCulture), "--json");
             var r = new RunRes { Status = FwS(e, "status"), Error = FwS(e, "error"), Exit = ExitOf(e) };
             if (Prop(e, "rc").ValueKind == JsonValueKind.Number) r.Rc = Prop(e, "rc").GetInt64();
+            r.Rebooted = Prop(e, "rebooted").ValueKind == JsonValueKind.True;
             var kern = new HashSet<int>(Items(Prop(e, "kernel")).Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()));
             int i = 0;
             foreach (var l in Items(Prop(e, "out")))
@@ -254,9 +318,9 @@ namespace UartHub
         static int FwCmd(ControlServer.ParsedArgs pa, int port, byte[] key)
         {
             fwControlPort = port;
-            var other = pa.Flags.Where(f => f != "--json" && f != "--check").Concat(pa.Values.Keys).ToList();
+            var other = pa.Flags.Where(f => f != "--json" && !FwFlags.Contains(f)).Concat(pa.Values.Keys.Where(k => !FwValued.Contains(k))).ToList();
             if (other.Count > 0 || pa.Pos.Count != 2)
-                throw QuitTool(106, L.T("사용: fw <포트> <파일> [--check] [--json]", "Usage: fw <port> <file> [--check] [--json]"));
+                throw QuitTool(106, L.T("사용: fw <포트> <파일|빌드 폴더> [--check] [--parts a,b] [--loader] [--dry-run] [--json]", "Usage: fw <port> <file|build folder> [--check] [--parts a,b] [--loader] [--dry-run] [--json]"));
             bool check = pa.Flags.Contains("--check");
             var c = new FwCtx { Key = key };
 
@@ -270,28 +334,19 @@ namespace UartHub
             // ---- 규칙
             var prof = ProductProfile.Current;
             if (prof.Error != null) throw FwQuit(c, 106, "rejected", "rule", L.T("제품 프로필 오류(" + prof.Path + "): " + prof.Error, "Product profile error (" + prof.Path + "): " + prof.Error));
+            // 넣는 것으로 방식을 고른다: 빌드 폴더·fw_nand 이미지 파일 = 보드 updater 로 굽기(Cli.FwNand.cs), 그 밖 = 이 파일의 FW 파일 업데이트
+            if (!File.Exists(pa.Pos[1]) && !Directory.Exists(pa.Pos[1]))
+                throw FwQuit(c, 106, "rejected", "file", L.T("폴더·파일이 없음: ", "No such folder or file: ") + pa.Pos[1]);
+            if (FwIsNand(prof, c.Board, pa.Pos[1])) return FwNandCmd(pa, c, prof, check);
+            if (pa.Flags.Contains("--loader") || pa.Flags.Contains("--dry-run") || pa.Values.ContainsKey("--parts"))
+                throw FwQuit(c, 106, "rejected", "rule", L.T("--parts·--loader·--dry-run 은 빌드 폴더 굽기(fw_nand)에만 씀", "--parts, --loader and --dry-run apply only to writing a build folder (fw_nand)"));
             c.Fw = prof.FwFor(c.Board);
             if (c.Fw == null)
                 throw FwQuit(c, 106, "rejected", "rule", L.T("보드 '" + (c.Board ?? "?") + "' 에 맞는 fw 규칙이 없음(제품 프로필 " + ProductProfile.FileName + ") — 이 보드는 FW 업데이트를 지원하지 않음",
                                                            "No fw rule matches board '" + (c.Board ?? "?") + "' (product profile " + ProductProfile.FileName + ") — firmware update is not supported for this board"));
             c.Dest = c.Fw.DestDir; c.Serial = FwPlan.Serial(c.Port);
 
-            // ---- 잠금·케이블 설정: config cables.<id>.fw_lock·fw_auto·fw_cfg, 에이징 세션
-            CableConfig cc = null;
-            string cfgPath = HubFiles.ConfigPath(hubDir);
-            if (File.Exists(cfgPath))
-            {
-                Config cfg;
-                try { cfg = Config.Load(cfgPath); }
-                catch (Exception e) { throw FwQuit(c, 106, "rejected", "lock", L.T("config.json 을 읽지 못해 FW 잠금을 확인할 수 없음: ", "Cannot read config.json to check the FW lock: ") + e.Message); }
-                if (c.Cable != null) cfg.Cables.TryGetValue(c.Cable, out cc);
-            }
-            if (cc != null && cc.FwLock)
-                throw FwQuit(c, 106, "rejected", "lock", L.T("이 케이블은 FW 잠금(config.json cables." + c.Cable + ".fw_lock: true) — 펌웨어를 넣지 않음", "This cable is FW-locked (config.json cables." + c.Cable + ".fw_lock: true) — firmware is not written"));
-            c.Auto = cc != null && cc.FwAuto;
-            var ss = FwCore(c, "session", "status", "--json");
-            if (FwS(ss, "status") == "ok" && Items(Prop(ss, "sessions")).Any(x => HubFiles.Long(x, "port") == c.Port))
-                throw FwQuit(c, 106, "rejected", "lock", L.T("포트 " + c.P + " 는 에이징 세션 중 — 세션을 끝낸 뒤에", "Port " + c.P + " has an aging session — stop the session first"));
+            var cc = FwLock(c);
 
             // ---- 파일
             c.File = pa.Pos[1];
@@ -308,17 +363,7 @@ namespace UartHub
             FwSay(L.T("파일 " + c.Name + " (" + Mb(c.Size) + "MB, md5 " + c.Md5 + ")", "file " + c.Name + " (" + Mb(c.Size) + " MB, md5 " + c.Md5 + ")"));
 
             // ---- 구성 대조(다른 구성의 FW 는 로더 단계에서 멈춰 콘솔로도 되살릴 수 없다)
-            string expect = cc?.FwCfg ?? c.Fw.Cfg;
-            c.CfgFrom = cc?.FwCfg != null ? "cables." + c.Cable + ".fw_cfg" : "fw.cfg";
-            string[] names;
-            try { names = Directory.GetFiles(fi.DirectoryName ?? ".").Select(Path.GetFileName).ToArray(); }
-            catch (Exception e) { throw FwQuit(c, 106, "rejected", "cfg", L.T("파일 폴더를 읽지 못함: ", "Cannot list the file's folder: ") + e.Message); }
-            c.Cfg = FwPlan.ReleaseCfg(names, c.Fw.CfgFile, out string cfgWhy);
-            if (c.Cfg == null) throw FwQuit(c, 106, "rejected", "cfg", cfgWhy);
-            if (c.Cfg != expect)
-                throw FwQuit(c, 106, "cfg_mismatch", "cfg", L.T("빌드 구성이 다름: 파일 " + c.Cfg + " ≠ 이 보드 " + expect + "(" + c.CfgFrom + ") — 굽지 않음",
-                                                               "Build configuration differs: file " + c.Cfg + " ≠ this board " + expect + " (" + c.CfgFrom + ") — not written"));
-            FwStep(c, "cfg", true, 0, c.Cfg + " (" + c.CfgFrom + ")");
+            FwCfgCheck(c, cc, fi.DirectoryName ?? ".", c.Fw.CfgFile, c.Fw.Cfg);
 
             // ---- 경로: 그 케이블에 lan 이 켜져 있으면 LAN(FTP), 아니면 USB 케이블
             var lan = FwLanStatus(c);
@@ -327,14 +372,7 @@ namespace UartHub
                 c.Route = "lan";
                 c.Lan = prof.UsbLanFor(c.Board);
                 if (c.Lan == null) throw FwQuit(c, 106, "rejected", "route", L.T("lan 이 켜져 있지만 보드에 맞는 usb_lan 규칙이 없음", "lan is on but no usb_lan rule matches the board"));
-                if (FwS(lan, "state") != "up")
-                {
-                    FwSay(L.T("LAN 통로가 아직 안 올라옴(" + FwLanText(lan) + ") — 올리고 90초까지 기다림", "LAN path not up yet (" + FwLanText(lan) + ") — bringing it up, waiting up to 90 s"));
-                    FwRequire(c, FwCore(c, "lan", c.P, "up", "--json"), "route");
-                    lan = FwLanWaitUp(c, 90);
-                    if (FwS(lan, "state") != "up")
-                        throw FwQuit(c, 100, "lan_down", "route", L.T("LAN 통로가 올라오지 않음: " + FwLanText(lan), "The LAN path did not come up: " + FwLanText(lan)));
-                }
+                lan = FwLanEnsure(c, lan);
                 c.Ip = FwS(lan, "ip");
                 c.Park = c.Lan.Inbox;
             }
@@ -361,7 +399,8 @@ namespace UartHub
             if (avail < 0) throw FwQuit(c, 106, "rejected", "board", L.T("보드 여유 공간을 읽지 못함: ", "Cannot read board free space: ") + string.Join(" | ", df.Out));
             if (avail < need) throw FwQuit(c, 106, "rejected", "board", L.T("보드 여유 공간 부족: " + avail / 1024 + "MB < 필요 " + need / 1024 + "MB(" + dfDir + ")", "Not enough board space: " + avail / 1024 + " MB < needed " + need / 1024 + " MB (" + dfDir + ")"));
             var ls = FwRunReq(c, "board", "ls -1 " + c.Dest, 60);
-            var left = FwPlan.Leftovers(ls.Out, c.Fw.File);
+            var fn = prof.FwNandFor(c.Board);
+            var left = FwPlan.Leftovers(ls.Out, c.Fw.File, fn != null && fn.DestDir == c.Dest ? fn : null);
             if (left.Count > 0)
                 throw FwQuit(c, 106, "rejected", "board", L.T(c.Dest + " 에 FW 파일이 이미 있음(" + string.Join(", ", left) + ") — 다음 부팅이 그것을 굽는다. 무엇인지 확인하고 사람이 지운 뒤에",
                                                             "A firmware file is already in " + c.Dest + " (" + string.Join(", ", left) + ") — the next boot would write it. Check it and have a person remove it first"));
@@ -432,6 +471,55 @@ namespace UartHub
                 FwStep(c, "lan", c.LanAfter == "up", sw.ElapsedMilliseconds, c.LanAfter);
             }
             return FwDone(c, false, boots, true);
+        }
+
+        /// <summary>잠금·케이블 설정: config cables.&lt;id&gt;.fw_lock·fw_auto·fw_cfg, 에이징 세션. 그 케이블 설정(없으면 null).</summary>
+        static CableConfig FwLock(FwCtx c)
+        {
+            CableConfig cc = null;
+            string cfgPath = HubFiles.ConfigPath(hubDir);
+            if (File.Exists(cfgPath))
+            {
+                Config cfg;
+                try { cfg = Config.Load(cfgPath); }
+                catch (Exception e) { throw FwQuit(c, 106, "rejected", "lock", L.T("config.json 을 읽지 못해 FW 잠금을 확인할 수 없음: ", "Cannot read config.json to check the FW lock: ") + e.Message); }
+                if (c.Cable != null) cfg.Cables.TryGetValue(c.Cable, out cc);
+            }
+            if (cc != null && cc.FwLock)
+                throw FwQuit(c, 106, "rejected", "lock", L.T("이 케이블은 FW 잠금(config.json cables." + c.Cable + ".fw_lock: true) — 펌웨어를 넣지 않음", "This cable is FW-locked (config.json cables." + c.Cable + ".fw_lock: true) — firmware is not written"));
+            c.Auto = cc != null && cc.FwAuto;
+            var ss = FwCore(c, "session", "status", "--json");
+            if (FwS(ss, "status") == "ok" && Items(Prop(ss, "sessions")).Any(x => HubFiles.Long(x, "port") == c.Port))
+                throw FwQuit(c, 106, "rejected", "lock", L.T("포트 " + c.P + " 는 에이징 세션 중 — 세션을 끝낸 뒤에", "Port " + c.P + " has an aging session — stop the session first"));
+            return cc;
+        }
+
+        /// <summary>구성 대조: dir 의 파일 이름에서 cfgFile 로 구성 이름 → 케이블 fw_cfg(없으면 규칙 cfg)와 같아야 한다. 다르면 106 cfg_mismatch.</summary>
+        static void FwCfgCheck(FwCtx c, CableConfig cc, string dir, Regex cfgFile, string ruleCfg)
+        {
+            string expect = cc?.FwCfg ?? ruleCfg;
+            c.CfgFrom = cc?.FwCfg != null ? "cables." + c.Cable + ".fw_cfg" : (c.Nand != null ? "fw_nand.cfg" : "fw.cfg");
+            string[] names;
+            try { names = Directory.GetFiles(dir).Select(Path.GetFileName).ToArray(); }
+            catch (Exception e) { throw FwQuit(c, 106, "rejected", "cfg", L.T("파일 폴더를 읽지 못함: ", "Cannot list the file's folder: ") + e.Message); }
+            c.Cfg = FwPlan.ReleaseCfg(names, cfgFile, out string cfgWhy, c.Nand != null ? "fw_nand.cfg_file_re" : "fw.cfg_file_re");
+            if (c.Cfg == null) throw FwQuit(c, 106, "rejected", "cfg", cfgWhy);
+            if (c.Cfg != expect)
+                throw FwQuit(c, 106, "cfg_mismatch", "cfg", L.T("빌드 구성이 다름: 파일 " + c.Cfg + " ≠ 이 보드 " + expect + "(" + c.CfgFrom + ") — 굽지 않음",
+                                                               "Build configuration differs: file " + c.Cfg + " ≠ this board " + expect + " (" + c.CfgFrom + ") — not written"));
+            FwStep(c, "cfg", true, 0, c.Cfg + " (" + c.CfgFrom + ")");
+        }
+
+        /// <summary>LAN 통로가 up 이 아니면 올리고 90초까지 기다린다. 안 올라오면 100 lan_down. 마지막 lan 객체.</summary>
+        static JsonElement FwLanEnsure(FwCtx c, JsonElement lan)
+        {
+            if (FwS(lan, "state") == "up") return lan;
+            FwSay(L.T("LAN 통로가 아직 안 올라옴(" + FwLanText(lan) + ") — 올리고 90초까지 기다림", "LAN path not up yet (" + FwLanText(lan) + ") — bringing it up, waiting up to 90 s"));
+            FwRequire(c, FwCore(c, "lan", c.P, "up", "--json"), "route");
+            lan = FwLanWaitUp(c, 90);
+            if (FwS(lan, "state") != "up")
+                throw FwQuit(c, 100, "lan_down", "route", L.T("LAN 통로가 올라오지 않음: " + FwLanText(lan), "The LAN path did not come up: " + FwLanText(lan)));
+            return lan;
         }
 
         static string Mb(long b) => (b / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
@@ -621,7 +709,7 @@ namespace UartHub
         /// <summary>트레이(감독)의 확인 창. [업데이트] = true. 창을 띄울 수 없거나 취소·시간 초과면 false·103.</summary>
         static bool FwConfirm(FwCtx c)
         {
-            var spec = new JObj()
+            var spec = c.Nand != null ? FwNandConfirmSpec(c) : new JObj()
                 .Set("title", L.T("UART 허브 · " + c.Board + " (" + c.P + ") 펌웨어 업데이트", "UART Hub · " + c.Board + " (" + c.P + ") firmware update"))
                 .Set("head", L.T(c.Board + " (" + c.P + ")에 펌웨어를 씁니다", "Write firmware to " + c.Board + " (" + c.P + ")"))
                 .Set("body", c.Route == "lan"
@@ -639,7 +727,8 @@ namespace UartHub
                 })
                 .Set("ok", L.T("업데이트", "Update"))
                 .Set("timeout_ms", 120000L);
-            FwSay(L.T("확인 창을 띄웠습니다 — 화면에서 [업데이트]를 눌러야 진행합니다(2분)", "confirmation window shown — press [Update] on screen to proceed (2 min)"));
+            string okLabel = c.Nand == null ? L.T("업데이트", "Update") : c.DryRun ? L.T("시험", "Test") : L.T("굽기", "Write");
+            FwSay(L.T("확인 창을 띄웠습니다 — 화면에서 [" + okLabel + "]를 눌러야 진행합니다(2분)", "confirmation window shown — press [" + okLabel + "] on screen to proceed (2 min)"));
             EnsureSupervisor();
             string reqDir = HubFiles.ReqDir(hubDir), respDir = HubFiles.RespDir(hubDir);
             int pid = Environment.ProcessId;

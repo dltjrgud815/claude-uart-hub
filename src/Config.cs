@@ -803,6 +803,10 @@ namespace UartHub
         public static string WithCableLan(string text, string cableId, bool on, out string why)
             => WithCableValue(text, cableId, "lan", on ? "true" : "false", cfg => cfg.CableFor(cableId).Lan?.Enabled == on, out why);
 
+        /// <summary>config.json 텍스트에 cables.&lt;id&gt;.fw_auto = on 을 넣은 새 텍스트(트레이 COM 포트 ▸ COMx ▸ 자동 굽기 → Supervisor.RequestFwAuto, WithCableBaud 와 같은 방식).</summary>
+        public static string WithCableFwAuto(string text, string cableId, bool on, out string why)
+            => WithCableValue(text, cableId, "fw_auto", on ? "true" : "false", cfg => cfg.CableFor(cableId).FwAuto == on, out why);
+
         // ------------------------------------------------------------------ 케이블 보오(X5 /connect-uart COMx <baud>)
         /// <summary>connect 가 받는 표준 보오.</summary>
         public static readonly int[] StandardBauds = { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600 };

@@ -25,6 +25,10 @@
     <!-- Claude skills 원본(계획 T4): 설치기(SkillsDeployer)가 꺼내 환경마다 ~/.claude/skills/uart 에 넣는다 -->
     <EmbeddedResource Include="../skill/SKILL.md" LogicalName="skill/SKILL.md" />
     <EmbeddedResource Include="../skill/uart" LogicalName="skill/uart" />
+    <!-- uart skill 참고 문서(SkillsDeployer.Docs): SKILL.md 는 자주 쓰는 것만, 에이징·FW·LAN 은 필요할 때 Read -->
+    <EmbeddedResource Include="../skill/aging.md" LogicalName="skill/aging.md" />
+    <EmbeddedResource Include="../skill/fw.md" LogicalName="skill/fw.md" />
+    <EmbeddedResource Include="../skill/lan.md" LogicalName="skill/lan.md" />
     <!-- X5: 사용자 전용 slash skill(disable-model-invocation) — uart 와 함께 ~/.claude/skills/{connect-uart,disconnect-uart} 에 넣는다 -->
     <EmbeddedResource Include="../skill/connect-uart/SKILL.md" LogicalName="skill/connect-uart/SKILL.md" />
     <EmbeddedResource Include="../skill/disconnect-uart/SKILL.md" LogicalName="skill/disconnect-uart/SKILL.md" />

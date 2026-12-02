@@ -1027,12 +1027,7 @@ namespace UartHub
             string v = value?.Trim().ToLowerInvariant(), path = HubFiles.ConfigPath(hubDir), text = null, why = null;
             JObj Rejected(string e) { log.Write(L.T("언어 요청(" + by + ") " + (value ?? "-") + " 거부: " + e, "Language request (" + by + ") " + (value ?? "-") + " rejected: " + e)); return new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", e); }
             if (!L.IsValidSetting(v)) return Rejected(L.T("언어는 auto|ko|en: " + (value ?? "(없음)"), "the language must be auto|ko|en: " + (value ?? "(none)")));
-            if (File.Exists(path))
-            {
-                // BOM 을 지키려고 바이트로 읽는다(HubFiles.ReadShared 는 BOM 을 떼고 읽는다)
-                try { using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); using var ms = new MemoryStream(); fs.CopyTo(ms); text = new UTF8Encoding(false).GetString(ms.ToArray()); }
-                catch (Exception e) { return Rejected(L.T("config.json 을 읽지 못함: " + e.Message, "could not read config.json: " + e.Message)); }
-            }
+            if (!TryReadConfigText(path, out text, out string readErr)) return Rejected(readErr);
             string n = Config.WithLanguage(text, v, out why);
             if (n == null) return Rejected(L.T("config.json 을 고치지 못함: " + why, "could not edit config.json: " + why));
             if (n != (text ?? ""))
@@ -1043,6 +1038,75 @@ namespace UartHub
             var r = ApplyLanguage(by).Set("setting", v).Set("language", L.Current);
             if (why != null) r.Set("note", why);
             return r;
+        }
+
+        /// <summary>config.json 원문(없으면 null). BOM 을 지키려고 바이트로 읽는다(HubFiles.ReadShared 는 BOM 을 떼고 읽는다). 읽지 못하면 false 와 이유.</summary>
+        static bool TryReadConfigText(string path, out string text, out string error)
+        {
+            text = null; error = null;
+            if (!File.Exists(path)) return true;
+            try { using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); using var ms = new MemoryStream(); fs.CopyTo(ms); text = new UTF8Encoding(false).GetString(ms.ToArray()); return true; }
+            catch (Exception e) { error = L.T("config.json 을 읽지 못함: " + e.Message, "could not read config.json: " + e.Message); return false; }
+        }
+
+        /// <summary>config.json 의 그 케이블 설정(파일이 없으면 기본값). 공유 모드로 읽는다(코어의 원자 교체와 부딪히지 않게). 읽지 못하거나 설정이 틀리면 null.</summary>
+        static CableConfig ReadCableConfig(string path, string cableId)
+        {
+            try
+            {
+                if (!TryReadConfigText(path, out string text, out _)) return null;
+                if (text == null) return new CableConfig();
+                var cfg = Config.Parse(text.TrimStart('﻿'));
+                cfg.ValidateOrThrow();
+                return cfg.CableFor(cableId);
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>
+        /// 트레이 COM 포트 ▸ COMx ▸ 자동 굽기의 지금 값(Tray 가 메뉴를 열 때마다 — `uart fw` 도 굽기 때마다 config.json 을 다시 읽는다). FwAutoState 참고.
+        /// </summary>
+        public (bool Auto, bool Lock, bool Rule)? FwAutoOf(CableRow r) => FwAutoState(HubFiles.ConfigPath(hubDir), ProductProfile.Current, r?.Board, r?.Cable);
+
+        /// <summary>
+        /// 자동 굽기 항목의 상태: config.json cables.&lt;id&gt;.fw_auto·fw_lock + 그 보드에 제품 프로필 fw·fw_nand 규칙이 있는가(Rule — 보드 이름을 모르거나 프로필 오류면 false).
+        /// 규칙이 없고 fw_auto 도 꺼져 있으면 null(항목 숨김). 규칙이 없어도 fw_auto 가 켜져 있으면 보여 끌 수 있게 한다(규칙이 다시 생기면 사람 모르게 살아나지 않게).
+        /// config.json 을 읽지 못하거나 틀리면 null.
+        /// </summary>
+        public static (bool Auto, bool Lock, bool Rule)? FwAutoState(string configPath, ProductProfile prof, string board, string cableId)
+        {
+            if (string.IsNullOrEmpty(cableId)) return null;
+            var cc = ReadCableConfig(configPath, cableId);
+            if (cc == null) return null;
+            bool rule = prof != null && prof.Error == null && !string.IsNullOrWhiteSpace(board) && (prof.FwFor(board) != null || prof.FwNandFor(board) != null);
+            if (!rule && !cc.FwAuto) return null;
+            return (cc.FwAuto, cc.FwLock, rule);
+        }
+
+        /// <summary>
+        /// 트레이 COM 포트 ▸ COMx ▸ 자동 굽기(감독 스레드, 사람이 누를 때만 — 감독 요청 분기에는 없어 Claude 가 부를 수 없다): config.json cables.&lt;id&gt;.fw_auto 를
+        /// 글자로 고친다(Config.WithCableFwAuto — 주석·순서·CRLF·BOM 그대로, 원자 쓰기). 코어는 다시 띄우지 않는다 — `uart fw` 가 굽기 때마다 config.json 을 다시 읽는다.
+        /// 쓴 뒤 다시 읽어 그 값인지 본다(코어의 cable lan·baud 도 config.json 을 읽고-고치고-쓴다 — 겹치면 한쪽이 사라질 수 있다. 확인 뒤에 겹치는 것은 못 막음).
+        /// 읽거나 고치거나 쓰지 못하거나 확인이 다르면 106 rejected. 응답 action: changed · unchanged. hub.log 에는 사람의 결정을 늘 한 줄 남긴다.
+        /// </summary>
+        public JObj RequestFwAuto(string cableId, bool on, string by)
+        {
+            string path = HubFiles.ConfigPath(hubDir), v = on ? "true" : "false";
+            JObj Rejected(string e) { log.Write(L.T("자동 굽기 요청(" + by + ") " + (cableId ?? "-") + " → " + v + " 거부: " + e, "Auto write request (" + by + ") " + (cableId ?? "-") + " → " + v + " rejected: " + e)); return new JObj().Set("status", "rejected").Set("exit", 106L).Set("error", e); }
+            if (string.IsNullOrEmpty(cableId)) return Rejected(L.T("케이블 없음", "no cable"));
+            try
+            {
+                if (!TryReadConfigText(path, out string text, out string readErr)) return Rejected(readErr);
+                string n = Config.WithCableFwAuto(text, cableId, on, out string why);
+                if (n == null) return Rejected(L.T("config.json 을 고치지 못함: " + why, "could not edit config.json: " + why));
+                bool changed = n != (text ?? "");
+                if (changed && !HubFiles.TryWriteAtomic(path, n)) return Rejected(L.T("config.json 쓰기 실패", "config.json write failed"));
+                if (ReadCableConfig(path, cableId)?.FwAuto != on)
+                    return Rejected(L.T("쓴 뒤 다시 읽으니 값이 다름(다른 쓰기와 겹침) — 다시 눌러 주세요", "the value differs when read back (another write overlapped) — please try again"));
+                log.Write("config.json cables." + cableId + ".fw_auto → " + v + " (" + by + ")" + (changed ? "" : L.T(" — 이미 그 값", " — already set")));
+                return Ok(changed ? "changed" : "unchanged").Set("cable", cableId).Set("fw_auto", on);
+            }
+            catch (Exception e) { return Rejected(e.GetType().Name + ": " + e.Message); }
         }
 
         /// <summary>

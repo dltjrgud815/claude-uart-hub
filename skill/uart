@@ -89,7 +89,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   if (( waiting )); then waiting=0; continue; fi
   if (( !done )) && [[ "$s" == "--" ]]; then done=1; continue; fi
   if (( !done )) && [[ "$s" == --?* ]]; then
-    case "$s" in --timeout|--idle|--req-id|--pattern|--since|--tail|--kind|--max) waiting=1 ;; esac   # ControlServer.Valued + events 의 --kind·--max 와 같게 유지
+    case "$s" in --timeout|--idle|--req-id|--pattern|--since|--tail|--kind|--max|--after|--parts) waiting=1 ;; esac   # ControlServer.Valued + events 의 --kind·--max·--after + fw 의 --parts 와 같게 유지
     continue
   fi
   pos+=("$i")

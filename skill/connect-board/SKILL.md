@@ -25,7 +25,7 @@ argument-hint: "COMx [baud]"
 |---|---|
 | `ok` | "`com` 연결됨 — 포트 `port`(`board`), `baud`bps". `holder_closed` 가 있으면 "그 COM 을 쓰던 `holder_closed.label`(pid `holder_closed.pid`) 세션을 끝냈습니다". `terminal` 이 `none` 이면 `terminal_note`. `rx_bytes` 가 0 이면 `message` 그대로 |
 | `ok` + `lan_state` | `up` 이면 "LAN `lan_ip` · `lan_mbps`Mbps(`lan_wait_s`초)". 그 밖이면 "LAN 아직 안 올라옴(`lan_state`) — `lan_error_text`" 와 함께, `waiting` 은 "부팅 직후면 곧 올라옵니다(`uart lan <port>`로 확인)", `ext_vbus` 는 "보드 USB 가 PC 에 USB 케이블로 꽂혀 있는지 확인 — 허브는 5V 를 켜지 않았습니다" |
-| `ok` + `fw` | `fw.rule` 이 true 면 "FW 굽기: 구성 `fw.cfg`" + `fw.lock` true → "잠김(fw_lock)", `fw.auto` true → "확인 창 없이 Claude 가 구움", 아니면 "굽기 전 확인 창". false 면 "이 보드는 FW 규칙 없음" |
+| `ok` + `fw` | `fw.rule` 이나 `fw.nand` 가 true 면 "FW 굽기: 구성 `fw.cfg`" + `fw.lock` true → "잠김(fw_lock)", `fw.auto` true → "확인 창 없이 Claude 가 구움", 아니면 "굽기 전 확인 창". `fw.nand` true 면 "· 빌드 폴더 굽기 가능". 둘 다 false 면 "이 보드는 FW 규칙 없음" |
 | `ok` + `lan_error` | LAN 등록 실패(그 보드의 `usb_lan` 규칙 없음 등) — UART 만 연결됐다고 알리고 `lan_error` 그대로 |
 | `cancelled` (106) | 사용자가 확인 창에서 취소함 — 아무것도 바꾸지 않았다 |
 | `timeout` (100) | 그 프로그램이 COM 을 놓지 않음(`holder.label`) — 아무것도 바꾸지 않았다. 그 프로그램에서 연결을 끊은 뒤 다시 `/connect-board` 를 부탁 |

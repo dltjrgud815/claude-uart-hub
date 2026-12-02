@@ -11,6 +11,7 @@
 //         | session start <c> [이름] · session stop <c> · session status [--json](부록 C.12 — 코어가 세션을 바꾸고 읽는다. COM 을 열고 닫지 않아 Claude 가 불러도 된다)
 //         | session summary <c> [--since …](= aging, 이전 이름 aging 도 그대로)
 //         | fw <c> <file> [--check](펌웨어 넣기 — 제품 프로필 fw 규칙의 cfg 대조, LAN 이 켜져 있으면 FTP·아니면 USB(usb_update), 트레이 확인 창(cables.<id>.fw_auto 면 생략), Cli.Fw.cs)
+//         | fw <c> <빌드 폴더|그 안의 이미지> [--parts a,b] [--loader] [--dry-run] [--check](빌드 폴더 굽기 — 제품 프로필 fw_nand, LAN 통로만, 실제 굽기만 확인 창, Cli.FwNand*.cs)
 //   hub 명령: 코어(제어 포트)가 감독 요청 스풀로 넘긴다. 코어에 닿지 못하면 이 CLI 가 직접 <허브 폴더>\sup\req 에 요청을 쓰고 감독의 응답을 기다린다.
 //   connect·disconnect(X5 부록 B): 사람이 부르는 명령(/connect-uart·/disconnect-uart skill). 감독 요청 스풀 {"verb":"connect","args":["COMx"]}로 감독
 //     (트레이 프로세스 — 확인 창·점유 세션 끊기·터미널)에 넘기고 응답(최대 175초)을 찍는다. 감독이 없으면 C-9 조건에서 창 없이 sup 을 띄우고 기다린다.
@@ -52,6 +53,7 @@ namespace UartHub
         static readonly object outLock = new object();
 
         static bool jsonMode, fromInstall;
+        static System.Diagnostics.Stopwatch callWatch;   // 코어 호출 시간(wait 의 elapsed_s — Cli.Out.cs)
         static string hubDir;
 
         sealed class Quit : Exception { public readonly int Code; public Quit(int c) { Code = c; } }
@@ -147,8 +149,15 @@ namespace UartHub
             argv = SummaryAlias(argv);                // 부록 C.12: session summary <c> … = aging <c> …
             var pe = ControlServer.ParseArgs(argv, out _, EventsFlags, EventsValued);
             var pa = pe != null && (Eq(pe.Cmd, "events") || Eq(pe.Cmd, "aging")) ? pe : ControlServer.ParseArgs(argv, out _);
-            var pf = ControlServer.ParseArgs(argv, out _, FwFlags, null);   // fw 만 --check 를 받는다(Cli.Fw.cs)
+            var pf = ControlServer.ParseArgs(argv, out _, FwFlags, FwValued);   // fw 만 --check·--loader·--dry-run·--parts 를 받는다(Cli.Fw.cs·Cli.FwNand.cs)
             if (pf != null && Eq(pf.Cmd, "fw")) pa = pf;
+            // run·wait·log 의 --full(출력 줄이지 않음, Cli.Out.cs)은 CLI 만 쓰고 코어에는 보내지 않는다(옛 코어도 그대로 받게)
+            var po = ControlServer.ParseArgs(argv, out _, OutFlags, null);
+            if (po != null && (Eq(po.Cmd, "run") || Eq(po.Cmd, "wait") || Eq(po.Cmd, "log")) && po.Flags.Contains("--full"))
+            {
+                pa = po;
+                argv = WithoutFlag(argv, "--full");
+            }
             string cmd = pa?.Cmd;
             // C-4: 케이블 판정은 사람이 트레이에서만 한다(Claude 가 대신 답하지 않게 — 클라이언트 쪽 제한, 코어로 보내지 않음)
             if (Eq(cmd, "cable")) throw QuitTool(106, L.T("cable 은 트레이에서만(새 케이블 확인 창·트레이 '케이블 설정') — CLI 는 케이블 판정을 보내지 않음", "cable is tray-only (new-cable prompt window, tray 'cable settings') — the CLI does not send cable decisions"));
@@ -199,7 +208,9 @@ namespace UartHub
                 if (tokenText == null) throw QuitTool(103, L.T("토큰 파일을 읽지 못함(" + tokenPath + ") — 권한·잠금 확인", "Could not read the token file (" + tokenPath + ") — check permissions and locks"));
                 byte[] key = Encoding.UTF8.GetBytes(tokenText.Trim());
                 string req = "{\"argv\":[" + string.Join(",", argv.Select(Json.Str)) + "]}";
+                callWatch = System.Diagnostics.Stopwatch.StartNew();
                 var res = ControlClient.Call(port, key, req, 3000, 2000, 10000, -1, out string reply, out string err);
+                callWatch.Stop();
                 switch (res)
                 {
                     case ControlClient.Result.ConnectFailed:
@@ -239,6 +250,27 @@ namespace UartHub
                 doc.Dispose();
                 doc = JsonDocument.Parse(line);
                 resp = doc.RootElement;
+            }
+            // 출력 줄이기(Cli.Out.cs): run·wait·log 의 out 을 끝 N줄·글자 예산으로(--full 이면 그대로), wait 는 elapsed_s
+            if (Eq(cmd, "run") || Eq(cmd, "wait") || Eq(cmd, "log"))
+            {
+                int keep = KeepLines(cmd, pa);
+                var extra = new List<(string, string)>();
+                if (Eq(cmd, "wait") && callWatch != null) extra.Add(("elapsed_s", Json.Num(Math.Round(callWatch.Elapsed.TotalSeconds, 1))));
+                string shaped = keep < 0 ? (extra.Count > 0 ? ShapeOut(resp, int.MaxValue, int.MaxValue, extra, out _, out _) : null)
+                                         : ShapeOut(resp, keep, OutCharBudget, extra, out int omitted, out int total);
+                if (shaped != null)
+                {
+                    line = shaped;
+                    doc.Dispose();
+                    doc = JsonDocument.Parse(line);
+                    resp = doc.RootElement;
+                    if (!jsonMode && Prop(resp, "omitted").ValueKind == JsonValueKind.Number)
+                        ErrLine(L.T("uart: 앞 " + PsStr(Prop(resp, "omitted")) + "줄 생략(전체 " + PsStr(Prop(resp, "out_lines")) + "줄) — 끝 N줄은 --tail N, 전체는 --full",
+                                    "uart: " + PsStr(Prop(resp, "omitted")) + " leading lines omitted (" + PsStr(Prop(resp, "out_lines")) + " in all) — --tail N for the last N, --full for everything"));
+                    if (!jsonMode && Prop(resp, "line_cut").ValueKind == JsonValueKind.True)
+                        ErrLine(L.T("uart: 마지막 줄이 너무 길어 끝부분만 — 전체는 --full", "uart: the last line is too long; only its end is shown — --full for everything"));
+                }
             }
             string status = resp.GetProperty("status").GetString();
             if (Eq(hubVerb, "language") && status == "ok") L.ConfigureFromFile(HubFiles.ConfigPath(hubDir));   // 출력은 바뀐 언어로(환경변수가 있으면 그것)
@@ -580,6 +612,7 @@ namespace UartHub
             var fw = new JObj();
             var prof = ProductProfile.Current;
             var rule = prof.Error == null ? prof.FwFor(board) : null;
+            var nandRule = prof.Error == null ? prof.FwNandFor(board) : null;
             CableConfig cc = null;
             try
             {
@@ -590,6 +623,8 @@ namespace UartHub
             fw.Set("rule", rule != null);
             if (rule != null) fw.Set("cfg", cc?.FwCfg ?? rule.Cfg).Set("cfg_from", cc?.FwCfg != null ? "fw_cfg" : "profile");
             fw.Set("auto", cc != null && cc.FwAuto).Set("lock", cc != null && cc.FwLock);
+            fw.Set("nand", nandRule != null);                                       // 빌드 폴더 굽기(fw_nand) 규칙
+            if (rule == null && nandRule != null) fw.Set("cfg", cc?.FwCfg ?? nandRule.Cfg).Set("cfg_from", cc?.FwCfg != null ? "fw_cfg" : "profile");
             extra.Set("fw", fw);
             string inner = extra.ToString();
             inner = inner.Substring(1, inner.Length - 2);
@@ -629,8 +664,9 @@ namespace UartHub
                         + (S(resp, "lan_error_text") != null ? " — " + S(resp, "lan_error_text") : ""));
             var fw = Prop(resp, "fw");
             if (fw.ValueKind == JsonValueKind.Object)
-                OutLine(Prop(fw, "rule").ValueKind != JsonValueKind.True ? L.T("FW: 이 보드는 fw 규칙 없음", "FW: no fw rule for this board")
-                        : "FW: cfg " + S(fw, "cfg") + (Prop(fw, "lock").ValueKind == JsonValueKind.True ? L.T(" · 잠금(fw_lock)", " · locked (fw_lock)") : Prop(fw, "auto").ValueKind == JsonValueKind.True ? L.T(" · 자동 굽기 켜짐", " · auto write on") : L.T(" · 굽기 전 확인 창", " · confirmation window before writing")));
+                OutLine(Prop(fw, "rule").ValueKind != JsonValueKind.True && Prop(fw, "nand").ValueKind != JsonValueKind.True ? L.T("FW: 이 보드는 fw 규칙 없음", "FW: no fw rule for this board")
+                        : "FW: cfg " + S(fw, "cfg") + (Prop(fw, "lock").ValueKind == JsonValueKind.True ? L.T(" · 잠금(fw_lock)", " · locked (fw_lock)") : Prop(fw, "auto").ValueKind == JsonValueKind.True ? L.T(" · 자동 굽기 켜짐", " · auto write on") : L.T(" · 굽기 전 확인 창", " · confirmation window before writing"))
+                        + (Prop(fw, "nand").ValueKind == JsonValueKind.True ? L.T(" · 빌드 폴더 굽기 가능", " · build folder writes available") : ""));
         }
 
         // ================================================================== K4 후속: 호출 쪽 생존(--parent-pipe)

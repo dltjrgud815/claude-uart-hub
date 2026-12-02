@@ -501,7 +501,7 @@ namespace UartHub
             return Math.Max(0, ring.End - c.AttachRxPos);
         }
 
-        static bool NoOutput(Cable c) => RxSinceAttach(c) == 0;
+        internal static bool NoOutput(Cable c) => RxSinceAttach(c) == 0;   // Lan 도 쓴다(출력 없는 보드에 올리기 run 을 쌓지 않게)
 
         /// <summary>rx_since_attach(붙어 있을 때) + 0 이면 hint:"no_output"·hint_text. 응답 o 를 바꿔 돌려준다.</summary>
         static JObj AddRxHint(JObj o, Cable c)
@@ -784,37 +784,69 @@ namespace UartHub
         {
             var ring = c.Ring;
             if (ring == null) return hub.Arbiter.Error(c, 102, "no_cable", L.T("기록하지 않는 케이블(" + c.StatusText + ")", "cable is not being recorded (" + c.StatusText + ")"));
+            // --pattern: 그 정규식에 맞는 줄만(끝 tail 개). 파일 경로는 패턴이 있으면 끝 1MiB 를 훑는다(없으면 tail 에 맞는 만큼만 읽음)
+            Regex re = null;
+            string pat = a.Get("--pattern");
+            if (!string.IsNullOrEmpty(pat))
+            {
+                try { re = new Regex(pat, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2)); }
+                catch (ArgumentException ex) { return Reject(c, L.T("정규식 오류: " + ex.Message, "regex error: " + ex.Message)); }
+            }
+            int matched = 0;
+            List<string> Filter(List<string> ls)
+            {
+                if (re == null) return ls;
+                var r = ls.Where(x => re.IsMatch(x)).ToList();
+                matched = r.Count;
+                return r;
+            }
             string since = a.Get("--since");
-            if (since != null)
+            try
             {
-                var e = SinceStart(c, since, out long from);
-                if (e != null) return e;
-                long to = ring.End;
-                var buf = new byte[to - from];
-                int n = ring.Read(from, buf, 0, buf.Length);
-                if (n < 0) return SinceExpired(c, since);
-                int skip = Math.Max(0, n - MaxOutChars);
-                var lines = RxText.Lines(buf, skip, n - skip);
-                var o = hub.Arbiter.Resp("ok", 0, c, ring.Format(from + n)).Set("out", lines.Lines).Set("kernel", lines.Kernel).Set("trailing_newline", lines.TrailingNewline);
-                if (skip > 0) o.Set("truncated", true);
-                return o;
+                if (since != null)
+                {
+                    var e = SinceStart(c, since, out long from);
+                    if (e != null) return e;
+                    long to = ring.End;
+                    var buf = new byte[to - from];
+                    int n = ring.Read(from, buf, 0, buf.Length);
+                    if (n < 0) return SinceExpired(c, since);
+                    int skip = Math.Max(0, n - MaxOutChars);
+                    var lines = RxText.Lines(buf, skip, n - skip);
+                    var o = hub.Arbiter.Resp("ok", 0, c, ring.Format(from + n));
+                    if (re == null) o.Set("out", lines.Lines).Set("kernel", lines.Kernel).Set("trailing_newline", lines.TrailingNewline);
+                    else { var f = Filter(lines.Lines); o.Set("out", f.Skip(Math.Max(0, f.Count - tail))).Set("matched", (long)matched); }   // 걸러내면 kernel 인덱스는 뜻이 없어 뺀다
+                    if (skip > 0) o.Set("truncated", true);
+                    return o;
+                }
+                string path = c.Writer?.CurrentLogPath;
+                var outL = new List<string>();
+                if (path != null && File.Exists(path))
+                {
+                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    long start = Math.Max(0, fs.Length - (re != null ? MaxOutChars : Math.Min(MaxOutChars, (long)tail * 1024 + 4096)));
+                    fs.Position = start;
+                    var b = new byte[fs.Length - start];
+                    int got = 0;
+                    while (got < b.Length) { int k = fs.Read(b, got, b.Length - got); if (k <= 0) break; got += k; }
+                    // 줄마다 색 코드·CR·NUL 빼기(run·--since 처럼 줄 단위 — 닫히지 않은 ESC ] 같은 잡음이 다음 줄들을 삼키지 않게)
+                    var all = new List<string>();
+                    for (int i = 0, ls0 = 0; i <= got; i++)
+                    {
+                        if (i < got && b[i] != (byte)'\n') continue;
+                        all.Add(Encoding.UTF8.GetString(RxText.StripAnsi(b, ls0, i - ls0)));
+                        ls0 = i + 1;
+                    }
+                    if (start > 0 && all.Count > 0) all.RemoveAt(0);                 // 잘린 첫 줄
+                    if (all.Count > 0 && all[all.Count - 1].Length == 0) all.RemoveAt(all.Count - 1);
+                    all = Filter(all);
+                    outL = all.Skip(Math.Max(0, all.Count - tail)).ToList();
+                }
+                var r = hub.Arbiter.Resp("ok", 0, c, ring.Format(ring.End)).Set("log", path).Set("out", outL);
+                if (re != null) r.Set("matched", (long)matched);
+                return r;
             }
-            string path = c.Writer?.CurrentLogPath;
-            var outL = new List<string>();
-            if (path != null && File.Exists(path))
-            {
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                long start = Math.Max(0, fs.Length - Math.Min(MaxOutChars, (long)tail * 1024 + 4096));
-                fs.Position = start;
-                var b = new byte[fs.Length - start];
-                int got = 0;
-                while (got < b.Length) { int k = fs.Read(b, got, b.Length - got); if (k <= 0) break; got += k; }
-                var all = Encoding.UTF8.GetString(b, 0, got).Split('\n').Select(x => x.TrimEnd('\r')).ToList();
-                if (start > 0 && all.Count > 0) all.RemoveAt(0);                 // 잘린 첫 줄
-                if (all.Count > 0 && all[all.Count - 1].Length == 0) all.RemoveAt(all.Count - 1);
-                outL = all.Skip(Math.Max(0, all.Count - tail)).ToList();
-            }
-            return hub.Arbiter.Resp("ok", 0, c, ring.Format(ring.End)).Set("log", path).Set("out", outL);
+            catch (RegexMatchTimeoutException) { return Reject(c, L.T("정규식 시간 초과(2초)", "regex timed out (2 s)")); }
         }
 
         /// <summary>

@@ -127,6 +127,7 @@ namespace UartHub.App
             Dlg("13_aging_start", new AgingForm("EVB-A1 (7001)", "EVB-A1_20261106-1530", LogRoot + @"\" + Config.AgingDirName, new DateTime(2026, 11, 6, 15, 30, 0), _ => { }, z));
             Save("14_tray_aging", TrayMock(z, false, true));
             Save("15_tray_icons", IconStrip(z));
+            Dlg("16_fw_auto_confirm", new ConfirmWindow(Tray.FwAutoOnText("COM3 · EVB-A1 (7001)"), z));
         }
 
         static IEnumerable<string> SampleLog() => new[]
@@ -170,7 +171,7 @@ namespace UartHub.App
             };
             tm.SetStatus(Supervisor.TitleOf("running", false, false, 4, 0, 0, rows.Count(r => r.Aging)), rows);
             tm.SetRunState(false, "running");
-            var a = new TrayActions();
+            var a = new TrayActions { FwAutoOf = r => r.Port == 7001 ? (false, false, true) : null };   // 첫 COM ▸ 에 자동 굽기 항목(FW 규칙이 있는 보드로 가정)
             tm.FillComs(rows, true, true, new HashSet<string>(), a);
             tm.FillTerminals("auto", new List<(string, string)> { ("teraterm", @"C:\Program Files (x86)\teraterm5\ttermpro.exe"), ("putty", @"C:\Program Files\PuTTY\putty.exe") }, a);
             var pal = tm.Style.Pal;

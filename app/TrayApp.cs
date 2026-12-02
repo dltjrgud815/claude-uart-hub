@@ -10,6 +10,8 @@
 //   COM 포트 ▸  on_demand(X5 부록 B.4): 연결됨 "COM3 · EVB-A1 (7001)"(주황 점) ▸ 터미널 열기(붙어 있을 때) · 끊기(= /disconnect-uart) / "COM8 · 연결 안 됨" ▸ 연결(= /connect-uart — 같은 흐름·확인 창·터미널)
 //               on_demand 아님: 확인 필요 ▸ 답하기… / 제외됨 ▸ 제외 풀기 / 그 밖 ▸ 터미널 열기 · 제외. config.json mode:"ignore" → "설정 파일에서 제외"(하위 없음).
 //               붙은 포트 ▸ 에이징 시작…(AgingForm 이름 창) / 세션 중 "… · 에이징 중" ▸ 에이징 끝내기(부록 C.12 — 코어 session start·stop, COM 을 열고 닫지 않음).
+//               연결된 포트 ▸ 자동 굽기(점 = config.json cables.<id>.fw_auto — 그 보드에 프로필 fw·fw_nand 규칙이 있을 때만 보임, fw_lock 이면 누를 수 없음,
+//               켤 때만 확인 창 → Supervisor.RequestFwAuto 글자 편집, 코어는 그대로).
 //   터미널 프로그램 ▸  자동(TeraTerm → PuTTY → MobaXterm — 툴팁) · 찾은 터미널(경로는 툴팁) · 찾아보기…(ttermpro*·putty*·MobaXterm* 만) → prefs.json. 지금 고른 것 = 글자색 점.
 //   언어 ▸  자동 · 한국어 · English(언어 이름은 늘 그 언어로) → Supervisor.RequestLanguage(= uart hub language: config.json "language" 글자 편집 C-12, 자동 = 키 지움)
 //           → ApplyLanguage(감독은 바로 바꾸고 코어는 다시 띄움 —
@@ -91,6 +93,8 @@ namespace UartHub.App
         public Action Browse;
         public Action<CableRow> AgingStart;             // 에이징 시작…(이름 창, 부록 C.12)
         public Action<CableRow> AgingStop;              // 에이징 끝내기
+        public Func<CableRow, (bool Auto, bool Lock, bool Rule)?> FwAutoOf;   // 자동 굽기 지금 값(config.json fw_auto·fw_lock, 보드 FW 규칙 유무). null = 항목 숨김(Supervisor.FwAutoState)
+        public Action<CableRow, bool> SetFwAuto;        // 자동 굽기 켜기(확인 창)·끄기
     }
 
     /// <summary>
@@ -304,6 +308,7 @@ namespace UartHub.App
                         it.Checked = on;
                         if (r.Status == "attached" && port > 0) it.DropDownItems.Add(Item(L.T("터미널 열기", "Open terminal"), L.T("포트 " + Port(port) + " 터미널을 엽니다.", "Opens the terminal for port " + Port(port) + "."), () => a.OpenTerminal?.Invoke(port)));
                         AddAging(it, r, a);
+                        AddFwAuto(it, r, a);
                         it.DropDownItems.Add(Item(L.T("끊기", "Disconnect"), L.T("허브가 이 COM 포트를 닫습니다. 다른 프로그램이 쓸 수 있게 됩니다. /disconnect-uart와 같습니다.", "The hub closes this COM port so other programs can use it. Same as /disconnect-uart."), () => a.Connect?.Invoke("disconnect", com)));
                     }
                     else
@@ -328,6 +333,7 @@ namespace UartHub.App
                     it.Checked = on;
                     if (r.Status == "attached" && port > 0) it.DropDownItems.Add(Item(L.T("터미널 열기", "Open terminal"), L.T("포트 " + Port(port) + " 터미널을 엽니다.", "Opens the terminal for port " + Port(port) + "."), () => a.OpenTerminal?.Invoke(port)));
                     AddAging(it, r, a);
+                    AddFwAuto(it, r, a);
                     it.DropDownItems.Add(Item(L.T("제외", "Exclude"), L.T("허브가 이 COM 포트를 닫고 쓰지 않습니다.", "The hub closes this COM port and stops using it."), () => a.Cable?.Invoke("exclude", id, com)));
                 }
                 if (r.Aging) { it.Text += L.T(" · 에이징 중", " · aging"); tip.Add(L.T("에이징 중: " + r.SessionName, "Aging: " + r.SessionName)); }
@@ -345,6 +351,29 @@ namespace UartHub.App
         {
             if (r.Aging) it.DropDownItems.Add(Item(L.T("에이징 끝내기", "End aging"), L.T("콘솔 로그와 이벤트 기록을 멈추고 요약을 저장합니다.", "Stops recording the console log and events, and saves the summary."), () => a.AgingStop?.Invoke(r)));
             else if (r.Status == "attached" && r.Port > 0) it.DropDownItems.Add(Item(L.T("에이징 시작…", "Start aging…"), L.T("이 포트의 콘솔 로그와 이벤트를 이름을 붙인 폴더에 남깁니다.", "Saves this port's console log and events in a folder named after the run."), () => a.AgingStart?.Invoke(r)));
+        }
+
+        /// <summary>
+        /// COM ▸ 의 자동 굽기(config.json cables.&lt;id&gt;.fw_auto): 그 보드에 제품 프로필 FW 규칙이 있을 때(a.FwAutoOf 가 null 이면 숨김). 점 = 지금 값.
+        /// 누르면 반대 값으로(켤 때만 확인 창 — Tray.SetFwAuto). 규칙이 없거나 fw_lock 이면 켤 수 없고, 켜져 있으면 끄기만 된다.
+        /// 트레이는 사람만 누르므로 무인 굽기 허락도 사람이 한다.
+        /// </summary>
+        static void AddFwAuto(MenuRow it, CableRow r, TrayActions a)
+        {
+            var st = a.FwAutoOf?.Invoke(r);
+            if (st == null) return;
+            var (auto, locked, rule) = st.Value;
+            bool canOn = rule && !locked;
+            var row = new MenuRow(L.T("자동 굽기", "Auto write")) { Checked = auto, Enabled = auto || canOn };
+            string key = "config.json cables." + r.Cable;
+            row.ToolTipText = locked
+                ? L.T("fw_lock으로 잠겨 있어 이 보드에는 FW를 굽지 않습니다(" + key + ".fw_lock)." + (auto ? " 자동 굽기는 끄기만 됩니다." : ""), "Locked by fw_lock: no firmware is written to this board (" + key + ".fw_lock)." + (auto ? " Auto write can only be turned off." : ""))
+                : !rule
+                ? L.T("이 보드에는 FW 규칙이 없어 지금은 굽지 않습니다. 켜져 있는 자동 굽기를 끌 수만 있습니다(" + key + ".fw_auto).", "This board has no firmware rule, so nothing is written now. The auto write that is on can only be turned off (" + key + ".fw_auto).")
+                : L.T("켜면 Claude의 uart fw 실제 굽기가 이 케이블에서 확인 창 없이 진행됩니다(" + key + ".fw_auto). dry-run은 원래 묻지 않습니다.",
+                      "When on, Claude's uart fw writes firmware on this cable without the confirmation window (" + key + ".fw_auto). Dry runs never ask.");
+            if (auto || canOn) row.Click += (s, e) => a.SetFwAuto?.Invoke(r, !auto);
+            it.DropDownItems.Add(row);
         }
 
         /// <summary>터미널 프로그램 ▸ 채우기: 자동 · 찾은 터미널(종류, 경로) · 찾아보기….</summary>
@@ -435,6 +464,8 @@ namespace UartHub.App
             actions.Browse = () => Safe(Browse);
             actions.AgingStart = r => Safe(() => AgingStart(r));
             actions.AgingStop = r => Safe(() => AgingStop(r));
+            actions.FwAutoOf = r => { try { return sup.FwAutoOf(r); } catch (Exception x) { try { sup.LogError(x); } catch (Exception) { } return null; } };
+            actions.SetFwAuto = (r, on) => Safe(() => SetFwAuto(r, on));
             tm.Start.Click += (s, e) => Safe(() => sup.RequestStart("tray"));
             tm.Stop.Click += (s, e) => Safe(() => sup.RequestStop("tray"));
             tm.Logs.Click += (s, e) => Explore(sup.LogRoot, false);
@@ -670,6 +701,45 @@ namespace UartHub.App
                 if (code == 0) Balloon(L.T("에이징을 끝냈습니다. 요약을 저장했습니다. 누르면 폴더가 열립니다.", "Aging ended. The summary is saved. Click to open the folder."), ToolTipIcon.Info, open: Field(line, "folder") ?? r.SessionFolder);
                 else Balloon(L.T("에이징을 끝내지 못했습니다. " + (line == null ? "허브가 응답하지 않습니다." : err), "Could not end aging. " + (line == null ? "The hub is not responding." : err)), ToolTipIcon.Warning);
             });
+        }
+
+        // ================================================================== COM 포트 ▸ 자동 굽기(fw_auto)
+        /// <summary>
+        /// 자동 굽기 켜기·끄기: 켤 때만 확인 창(오클릭 방지 — 켜면 Claude 가 사람 확인 없이 보드 NAND 를 쓸 수 있다. Enter·Esc = 취소), 끌 때는 바로.
+        /// Supervisor.RequestFwAuto(config.json 글자 편집, 코어는 그대로 — 열린 터미널이 끊기지 않음) → 풍선 한 줄.
+        /// </summary>
+        bool fwAutoAsking;   // 켜기 확인 창이 떠 있음(메뉴는 계속 열리므로 겹쳐 띄우지 않는다)
+
+        /// <summary>자동 굽기 켜기 확인 창 글(UI_COPY.md "자동 굽기 켜기", render-ui 도 그린다). who = "COM3 · EVB-A1 (7001)". [켜기]는 기본 버튼이 아니다(Enter·Esc = 취소).</summary>
+        internal static UiText FwAutoOnText(string who) => new UiText
+        {
+            Head = L.T("자동 굽기를 켤까요?", "Turn on auto write?"),
+            Body = L.T(who + ": 이 케이블에 연결된 보드는 FW를 굽기 전에 확인 창을 띄우지 않습니다. Claude가 사람 확인 없이 보드의 NAND를 쓸 수 있습니다. 설정은 케이블에 저장되므로 다른 보드에 꽂아도 그대로입니다.",
+                       who + ": firmware writes to the board on this cable go ahead without the confirmation window. Claude can write the board's NAND without a person confirming. The setting belongs to the cable, so it stays if you plug the cable into another board."),
+            Ok = L.T("켜기", "Turn on"),
+        };
+
+        void SetFwAuto(CableRow r, bool on)
+        {
+            string who = (r.Com ?? r.Cable) + " · " + r.IconName;
+            if (on)
+            {
+                if (fwAutoAsking) return;
+                bool go;
+                fwAutoAsking = true;
+                try { using var w = new ConfirmWindow(FwAutoOnText(who)); go = w.ShowDialog() == DialogResult.OK; }
+                finally { fwAutoAsking = false; }
+                if (!go) return;
+            }
+            string resp = sup.RequestFwAuto(r.Cable, on, "tray").ToString();
+            if (Field(resp, "status") != "ok")
+            {
+                string err = Field(resp, "error");
+                Balloon(L.T("자동 굽기 설정을 저장하지 못했습니다. " + (err ?? "config.json을 확인해 주세요."), "Could not save the auto write setting. " + (err ?? "Check config.json.")), ToolTipIcon.Warning);
+                return;
+            }
+            Balloon(on ? L.T(who + ": 자동 굽기를 켰습니다. FW를 굽기 전에 확인 창을 띄우지 않습니다.", who + ": auto write is on. No confirmation window before firmware writes.")
+                       : L.T(who + ": 자동 굽기를 껐습니다. FW를 굽기 전에 확인 창을 띄웁니다.", who + ": auto write is off. The confirmation window appears before firmware writes."), ToolTipIcon.Info);
         }
 
         /// <summary>코어 응답 줄의 문자열 필드(없거나 깨지면 null).</summary>

@@ -27,6 +27,11 @@ namespace UartHub
         public const string MarkerName = ".uart_hub", ResSkill = "skill/SKILL.md", ResWrapper = "skill/uart", ResWslScript = "skills_wsl.sh";
         /// <summary>uart 와 함께 넣는 사용자 전용 slash skill 폴더(X5). 리소스 skill/&lt;이름&gt;/SKILL.md.</summary>
         public static readonly string[] Extras = { "connect-uart", "disconnect-uart", "connect-board", "disconnect-board" };
+        /// <summary>
+        /// uart skill 의 참고 문서(리소스 skill/&lt;이름&gt;): SKILL.md 는 자주 쓰는 것만 두고 에이징·FW·LAN 은 Claude 가 필요할 때만 Read 한다(토큰).
+        /// SKILL.md 보다 먼저 넣고(가리키는 파일이 늘 있게) 제거 때 함께 지운다. skills_wsl.sh 의 docs 와 같게 유지.
+        /// </summary>
+        public static readonly string[] Docs = { "aging.md", "fw.md", "lan.md" };
         const string ExeLine = "UART_HUB_EXE_DEFAULT=";
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
@@ -143,7 +148,12 @@ namespace UartHub
         public static string MarkerJson(string installId, string version, string exe, string env)
             => new JObj().Set("install_id", installId).Set("version", version).Set("exe", exe).Set("env", env).ToString() + "\n";
 
-        sealed class Sources { public string Skill, Wrapper, Script; public readonly Dictionary<string, string> Extra = new Dictionary<string, string>(StringComparer.Ordinal); }
+        sealed class Sources
+        {
+            public string Skill, Wrapper, Script;
+            public readonly Dictionary<string, string> Extra = new Dictionary<string, string>(StringComparer.Ordinal);
+            public readonly Dictionary<string, string> Doc = new Dictionary<string, string>(StringComparer.Ordinal);   // Docs 순서대로
+        }
 
         static Sources Load(out string why)
         {
@@ -159,6 +169,12 @@ namespace UartHub
             {
                 string t = Resource(Assembly.GetEntryAssembly(), "skill/" + e + "/SKILL.md");
                 if (t != null) s.Extra[e] = t;                                     // 없으면 그 skill 만 빠진다(uart 는 그대로 — 로그에 경고)
+            }
+            foreach (var d in Docs)
+            {
+                string t = Resource(Assembly.GetEntryAssembly(), "skill/" + d);
+                if (t != null) s.Doc[d] = t;
+                else why ??= L.T("UartHub.exe 리소스에 skill/" + d + " 없음(SKILL.md 가 가리키는 참고 문서)", "UartHub.exe resources lack skill/" + d + " (a reference doc SKILL.md points to)");
             }
             return why == null ? s : null;
         }
@@ -240,7 +256,7 @@ namespace UartHub
             string uart = RenderWrapper(src.Wrapper, exe);
 
             foreach (var e in Extras.Where(x => !src.Extra.ContainsKey(x))) log(L.T("  경고: skills 원본에 " + e + " 없음 — 그 skill 은 건너뜀", "  Warning: skills source lacks " + e + " — that skill is skipped"));
-            var winPlace = DeployWindows(src.Skill, uart, MarkerJson(installId, version, exe, "windows"), version, log);
+            var winPlace = DeployWindows(src.Skill, uart, src.Doc, MarkerJson(installId, version, exe, "windows"), version, log);
             res.Add(winPlace);
             if (winPlace.Result == "installed" || winPlace.Result == "updated") DeployWindowsExtras(src, MarkerJson(installId, version, exe, "windows"), log);
 
@@ -258,6 +274,7 @@ namespace UartHub
             }
             string wslMarker = MarkerJson(installId, version, exe, "wsl");
             var pl = new StringBuilder();
+            foreach (var kv in src.Doc) pl.Append(kv.Key).Append(" 644 ").Append(Convert.ToBase64String(Utf8.GetBytes(kv.Value))).Append('\n');
             pl.Append("SKILL.md 644 ").Append(Convert.ToBase64String(Utf8.GetBytes(src.Skill))).Append('\n')
               .Append("uart 755 ").Append(Convert.ToBase64String(Utf8.GetBytes(uart))).Append('\n')
               .Append(".uart_hub 644 ").Append(Convert.ToBase64String(Utf8.GetBytes(wslMarker))).Append('\n');
@@ -288,7 +305,7 @@ namespace UartHub
 
         static string WinDir => Path.Combine(SystemAccess.UserProfile, ".claude", "skills", "uart");
 
-        static Place DeployWindows(string skill, string uart, string marker, string version, Action<string> log)
+        static Place DeployWindows(string skill, string uart, IReadOnlyDictionary<string, string> docs, string marker, string version, Action<string> log)
         {
             string claude = Path.Combine(SystemAccess.UserProfile, ".claude"), dir = WinDir, mk = Path.Combine(dir, MarkerName);
             var p = new Place { Env = "windows", Path = dir };
@@ -305,6 +322,7 @@ namespace UartHub
                     bool had = SystemAccess.FileExists(mk);
                     SystemAccess.CreateDir(dir);
                     SystemAccess.WriteText(mk, marker);                                  // 표시 먼저(중간에 끊겨도 다음 실행이 자기 폴더로 알아봄)
+                    foreach (var kv in docs) SystemAccess.WriteText(Path.Combine(dir, kv.Key), kv.Value);   // 참고 문서는 SKILL.md 보다 먼저(가리키는 파일이 늘 있게)
                     SystemAccess.WriteText(Path.Combine(dir, "SKILL.md"), skill);
                     SystemAccess.WriteText(Path.Combine(dir, "uart"), uart);
                     p.Result = had ? "updated" : "installed";
@@ -495,7 +513,7 @@ namespace UartHub
                     if (id != installId) { p.Result = "skipped"; p.Note = L.T("다른 설치의 표시(install_id 다름) — 남김", "marker from another install (install_id differs) — kept"); }
                     else
                     {
-                        foreach (var f in new[] { "SKILL.md", "uart", MarkerName }) SystemAccess.DeleteFile(Path.Combine(dir, f));
+                        foreach (var f in new[] { "SKILL.md", "uart" }.Concat(Docs).Append(MarkerName)) SystemAccess.DeleteFile(Path.Combine(dir, f));
                         if (SystemAccess.ListFiles(dir, "*").Length == 0 && SystemAccess.ListDirs(dir).Length == 0) { SystemAccess.DeleteDir(dir); p.Result = "removed"; }
                         else { p.Result = "removed"; p.Note = L.T("다른 파일이 있어 폴더는 남김", "folder kept because it holds other files"); }
                     }

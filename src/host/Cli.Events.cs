@@ -25,32 +25,37 @@ namespace UartHub
     public static partial class Cli
     {
         const int MaxEventsOut = 2000;
+        /// <summary>events(한 번 읽기) 기본 건수: 마지막 이만큼만(토큰 — --max N 으로 바꿈, 최대 MaxEventsOut). total·truncated 로 전체 수를 알린다.</summary>
+        public const int DefaultEventsOut = 100;
         static readonly string[] EventsFlags = { "--follow" };
-        static readonly string[] EventsValued = { "--kind", "--max" };
+        static readonly string[] EventsValued = { "--kind", "--max", "--after" };
 
         static int EventsCmd(string cmd, ControlServer.ParsedArgs pa)
         {
             bool aging = cmd == "aging";
             string usage = aging ? L.T("사용: session summary <port|COMx|보드> [--since <ISO|12h|30m>] [--json] (이전 이름 aging)",
                                        "Usage: session summary <port|COMx|board> [--since <ISO|12h|30m>] [--json] (old name: aging)")
-                                 : L.T("사용: events [<port|COMx|보드>] [--since <ISO|12h|30m>] [--kind k1,k2] [--follow [--max N]] [--json]",
-                                       "Usage: events [<port|COMx|board>] [--since <ISO|12h|30m>] [--kind k1,k2] [--follow [--max N]] [--json]");
+                                 : L.T("사용: events [<port|COMx|보드>] [--since <ISO|12h|30m>] [--after <사건 ts>] [--kind k1,k2] [--max N] [--follow] [--json] (한 번 읽기는 마지막 N건 — 기본 " + DefaultEventsOut + ", --follow 는 N건(+ 같은 시각 사건) 받고 끝, --after 는 그 시각 '뒤'만)",
+                                       "Usage: events [<port|COMx|board>] [--since <ISO|12h|30m>] [--after <event ts>] [--kind k1,k2] [--max N] [--follow] [--json] (one-shot: last N events — default " + DefaultEventsOut + "; --follow: stop after N (plus events with the same ts); --after: strictly later only)");
             if (pa == null) throw QuitTool(106, usage);
             bool follow = pa.Flags.Contains("--follow");
             var okFlags = aging ? new[] { "--json" } : new[] { "--json", "--follow" };
-            var okVals = aging ? new[] { "--since" } : new[] { "--since", "--kind", "--max" };
+            var okVals = aging ? new[] { "--since" } : new[] { "--since", "--after", "--kind", "--max" };
             var other = pa.Flags.Where(f => !okFlags.Contains(f)).Concat(pa.Values.Keys.Where(k => !okVals.Contains(k))).ToList();
             if (other.Count > 0) throw QuitTool(106, L.T(cmd + ": 쓸 수 없는 옵션 " + string.Join(" ", other) + " — " + usage, cmd + ": option not allowed " + string.Join(" ", other) + " — " + usage));
             if (pa.Pos.Count > 1 || (aging && pa.Pos.Count != 1)) throw QuitTool(106, usage);
             int max = 0;
             if (pa.Values.TryGetValue("--max", out var mv))
             {
-                if (!follow) throw QuitTool(106, L.T("events: --max 는 --follow 와 함께만", "events: --max only with --follow"));
-                if (!int.TryParse(mv, NumberStyles.None, CultureInfo.InvariantCulture, out max) || max < 1) throw QuitTool(106, L.T("events: --max 는 1 이상 정수: '" + mv + "'", "events: --max must be an integer of 1 or more: '" + mv + "'"));
+                if (!int.TryParse(mv, NumberStyles.None, CultureInfo.InvariantCulture, out max) || max < 1 || (!follow && max > MaxEventsOut)) throw QuitTool(106, L.T("events: --max 는 1 이상 정수(한 번 읽기는 " + MaxEventsOut + " 까지): '" + mv + "'", "events: --max must be an integer of 1 or more (up to " + MaxEventsOut + " without --follow): '" + mv + "'"));
             }
             var now = DateTimeOffset.Now;
             DateTimeOffset? since = null;
             string sinceText = pa.Values.TryGetValue("--since", out var sv) ? sv : null;
+            // --after <ts>: 그 시각보다 '뒤'의 사건만(감시를 다시 걸 때 — 방금 보고한 사건의 ts 를 넘기면 그 사건은 다시 오지 않는다. --since 는 그 시각을 포함)
+            bool after = pa.Values.TryGetValue("--after", out var av);
+            if (after && sinceText != null) throw QuitTool(106, L.T("events: --since 와 --after 는 함께 쓰지 않음", "events: --since and --after cannot be used together"));
+            if (after) sinceText = av;
             if (sinceText != null)
             {
                 if (!EventLog.TryParseSince(sinceText, now, out var s))
@@ -81,7 +86,7 @@ namespace UartHub
                 if (p == 0) throw TargetFail(code, why, cands);
                 port = p;
             }
-            bool Pass(EventRec e) => (!port.HasValue || e.Port == port.Value) && (!since.HasValue || e.Ts >= since.Value) && e.KindIn(kinds);
+            bool Pass(EventRec e) => (!port.HasValue || e.Port == port.Value) && (!since.HasValue || (after ? e.Ts > since.Value : e.Ts >= since.Value)) && e.KindIn(kinds);
             string SinceIso() => since.HasValue ? since.Value.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz", CultureInfo.InvariantCulture) : null;
 
             // ---- aging
@@ -122,8 +127,8 @@ namespace UartHub
             if (!follow)
             {
                 var evs = EventLog.Read(dir, port.HasValue ? new[] { port.Value } : null).Where(Pass).ToList();
-                int total = evs.Count;
-                if (evs.Count > MaxEventsOut) evs = evs.Skip(evs.Count - MaxEventsOut).ToList();
+                int total = evs.Count, limit = max > 0 ? max : DefaultEventsOut;
+                if (evs.Count > limit) evs = evs.Skip(evs.Count - limit).ToList();
                 if (jsonMode)
                 {
                     var o = new JObj().Set("status", "ok").Set("exit", 0L).Set("events_dir", dir).Set("ports", portsJson).Set("since", SinceIso())
@@ -152,21 +157,27 @@ namespace UartHub
                              "Waiting for events — " + StylePath(dir) + (port.HasValue ? " port " + port.Value : " all ports") + (max > 0 ? " (stops after " + max + ")" : " (Ctrl-C to stop)")));
             if (stdoutBroken) return 141;
             int sent = 0;
+            // --max N 에 닿으면 같은 시각(ts, 같은 RX 청크 — oops 뒤 panic 처럼)의 사건까지 1.5초 더 받고 끝낸다:
+            // 다시 걸 때 --after '<마지막 ts>' 로 이어도 형제 사건을 잃지 않는다. 다른 시각 사건이 오면 바로 끝(그 사건은 다음 --after 가 받음)
+            DateTimeOffset? lastTs = null;
+            var drain = System.Diagnostics.Stopwatch.StartNew();
             while (true)
             {
                 foreach (var e in tail.Poll())
                 {
                     if (!Pass(e)) continue;
+                    if (lastTs.HasValue && e.Ts != lastTs.Value) return 0;
                     if (jsonMode) OutLine(Styled(e.Raw)); else PrintEvent(e);
                     if (stdoutBroken) return 141;                                     // 읽는 쪽이 닫힘(SIGPIPE 와 같은 141)
-                    if (max > 0 && ++sent >= max) return 0;
+                    if (max > 0 && ++sent >= max && !lastTs.HasValue) { lastTs = e.Ts; drain.Restart(); }
                 }
-                Thread.Sleep(500);
+                if (lastTs.HasValue && drain.ElapsedMilliseconds >= 1500) return 0;
+                Thread.Sleep(lastTs.HasValue ? 250 : 500);
             }
         }
 
         // ================================================================== 에이징 세션(부록 C.12)
-        static readonly string[] AllValued = { "--timeout", "--idle", "--req-id", "--pattern", "--since", "--tail", "--kind", "--max" };
+        static readonly string[] AllValued = { "--timeout", "--idle", "--req-id", "--pattern", "--since", "--tail", "--kind", "--max", "--after" };
 
         /// <summary>session summary &lt;c&gt; … → aging &lt;c&gt; …(옵션 자리는 그대로). 아니면 argv 그대로.</summary>
         static List<string> SummaryAlias(List<string> argv)

@@ -4,7 +4,8 @@
 //   — 콘솔에서 재부팅(부팅 표시)을 보면 ping 을 기다리지 않고 바로 끊김으로 본다.
 //   내려가 있으면 그 보드의 프롬프트에 올리기 스크립트(제품 프로필 usb_lan 규칙으로 채움)를 run 으로 보낸다 — 사람 우선 규칙 그대로(Arbiter),
 //   .log 태그 '[hub-lan]'. 재부팅하면 보드 설정이 사라지므로 다시 올린다(보드·SD 에 남는 것 없음).
-//   보드 서비스는 FTP 하나(보드 링크로컬 IP 에만, inbox 로 chroot). telnet 은 띄우지 않는다.
+//   보드 서비스는 FTP 하나(보드 링크로컬 IP 에만, 전용 포트 LanPlan.FtpPort, inbox 로 chroot). telnet 은 띄우지 않는다.
+//   올라갔는지는 TCP 연결이 아니라 FTP 로그인까지 본다 — 이미지에 따라 inetd 가 다른 ftpd(로그인 필요)를 21 에 띄워 두기 때문.
 //   에이징 세션 중에는 자동으로 올리지 않는다(cables.<id>.lan.during_aging 으로 켬).
 //   스크립트 종료코드: 0 올라감(UH_LAN_OK <ip> <Mbps>) · 20 부팅 직후라 기다림(UH_LAN_WAIT <초>) · 10 외부 5V 있음(PC USB 케이블?) — 켜지 않음
 //                      · 11 어댑터 안 잡힘 · 12 같은 IP 가 이미 있음 · 13 ifconfig 실패 · 14 링크 없음(랜선·PC 어댑터).
@@ -27,6 +28,11 @@ namespace UartHub
         public const string OkMark = "UH_LAN_OK", WaitMark = "UH_LAN_WAIT", DownMark = "UH_LAN_DOWN";
         /// <summary>Arbiter 의 run 상한(이스케이프 뒤 900B)보다 조금 작게.</summary>
         public const int MaxScriptBytes = 880;
+        /// <summary>보드 FTP 포트. 21 을 쓰지 않는다 — SDK 이미지는 inetd 가 0.0.0.0:21 에 로그인이 필요한 ftpd 를 띄워 두어
+        /// 허브 ftpd 가 그 포트를 잡지 못하고, 21 로 붙으면 그쪽 ftpd 에 닿는다(2026-12-01 실보드).</summary>
+        public const int FtpPort = 2121;
+        /// <summary>허브 ftpd(-A) 로그인. 비밀번호를 물으면 아무 값이나 받는다.</summary>
+        public const string FtpUser = "anonymous", FtpPass = "uarthub";
 
         /// <summary>보드 IP: 설정값(169.254.x.y) 또는 auto = 169.254.70.&lt;포트-7000&gt;(7001~7254), 그 밖의 포트는 169.254.71.&lt;(포트-1)%254+1&gt;.</summary>
         public static string BoardIp(int port, string cfgIp)
@@ -50,7 +56,7 @@ namespace UartHub
                  + "if ! e;then f;sleep 1;" + chk + "||exit 10;t=0;while [ $t -lt 3 ];do t=$((t+1));" + r.PowerOn
                  + ";x e 20;e&&break;f;sleep 2;done;e||exit 11;fi;"
                  + "ifconfig $I|grep -q \"addr:$A \"||{ ifconfig $I up;w;arping -D -q -c 2 -I $I $A||exit 12;ifconfig $I $A netmask 255.255.0.0 up||exit 13;};w;"
-                 + "mkdir -p $B;netstat -ltn|grep -q \"$A:21 \"||(tcpsvd -E $A 21 ftpd -w -A $B </dev/null >/dev/null 2>&1 &);"
+                 + "mkdir -p $B;netstat -ltn|grep -q \"$A:" + FtpPort + " \"||(tcpsvd -E $A " + FtpPort + " ftpd -w -A $B >/dev/null 2>&1 &);"   // 표준 입력은 run 의 sh -c 가 이미 /dev/null
                  + "echo " + OkMark + " $A $(cat $E/speed)";
         }
 
@@ -60,6 +66,41 @@ namespace UartHub
 
         /// <summary>run 의 sh -c '…' 봉인 뒤 길이(작은따옴표 이스케이프)가 상한 안인가.</summary>
         public static bool FitsRun(string script) => System.Text.Encoding.UTF8.GetByteCount(script.Replace("'", "'\\''")) <= MaxScriptBytes;
+
+        /// <summary>FTP 확인 결과: 로그인됨 · TCP 연결 안 됨 · 연결은 되지만 로그인 안 됨(다른 ftpd·ftpd 가 곧 끊음·시간 초과).</summary>
+        public enum FtpProbe { Ok, NoConnect, NoLogin }
+
+        /// <summary>허브 ftpd 에 로그인이 되는가(220 → USER → 230, 또는 331 → PASS → 230). ms = 연결부터 로그인까지 전체 한도.</summary>
+        public static FtpProbe FtpCheck(string host, int port, int ms)
+        {
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                using var t = new TcpClient();
+                try { if (!t.ConnectAsync(host, port).Wait(ms) || !t.Connected) return FtpProbe.NoConnect; }
+                catch (Exception) { return FtpProbe.NoConnect; }
+                try
+                {
+                    var ns = t.GetStream();
+                    using var rd = new System.IO.StreamReader(ns, System.Text.Encoding.ASCII, false, 1024, leaveOpen: true);
+                    int Left() { int r = ms - (int)sw.ElapsedMilliseconds; if (r <= 0) throw new System.IO.IOException("FTP: deadline"); return r; }
+                    string Read() { t.ReceiveTimeout = Left(); return rd.ReadLine(); }
+                    void Send(string cmd) { t.SendTimeout = Left(); var b = System.Text.Encoding.ASCII.GetBytes(cmd + "\r\n"); ns.Write(b, 0, b.Length); }
+                    if (FtpPut.Code(FtpPut.ReadReply(Read)) != 220) return FtpProbe.NoLogin;
+                    Send("USER " + FtpUser);
+                    int code = FtpPut.Code(FtpPut.ReadReply(Read));
+                    if (code == 331) { Send("PASS " + FtpPass); code = FtpPut.Code(FtpPut.ReadReply(Read)); }
+                    if (code != 230) return FtpProbe.NoLogin;
+                    try { t.SendTimeout = 500; var q = System.Text.Encoding.ASCII.GetBytes("QUIT\r\n"); ns.Write(q, 0, q.Length); } catch (Exception) { }
+                    return FtpProbe.Ok;
+                }
+                catch (Exception) { return FtpProbe.NoLogin; }
+            }
+            catch (Exception) { return FtpProbe.NoConnect; }
+        }
+
+        /// <summary>FtpCheck 가 Ok 인가.</summary>
+        public static bool FtpLoginOk(string host, int port, int ms) => FtpCheck(host, port, ms) == FtpProbe.Ok;
 
         public sealed class Outcome
         {
@@ -109,6 +150,7 @@ namespace UartHub
             "ping" => L.T("ping 응답 없음", "No ping reply"),
             "reboot" => L.T("보드 재부팅(콘솔의 부팅 표시)", "Board rebooted (boot marker on the console)"),
             "pc_unreachable" => L.T("보드는 올라갔지만 PC 에서 닿지 않음(PC 쪽 어댑터·주소 확인)", "The board is up but the PC cannot reach it (check the PC-side adapter and address)"),
+            "ftp_login" => L.T("PC 에서 보드 FTP 포트(" + FtpPort + ")에 닿지만 로그인이 안 됨(보드에 ftpd 가 없거나 다른 프로그램이 그 포트를 씀)", "The PC reaches the board FTP port (" + FtpPort + ") but cannot log in (no ftpd on the board, or another program uses the port)"),
             "no_rule" => L.T("이 보드에 맞는 usb_lan 규칙이 없음(제품 프로필)", "No usb_lan rule matches this board (product profile)"),
             "bad_ip" => L.T("보드 IP 를 정하지 못함(cables.<id>.lan.ip)", "Could not decide the board IP (cables.<id>.lan.ip)"),
             "too_long" => L.T("올리기 스크립트가 run 길이 상한을 넘음(프로필 명령을 줄일 것)", "The bring-up script exceeds the run length limit (shorten the profile commands)"),
@@ -124,6 +166,7 @@ namespace UartHub
         {
             public string State = "off", Ip, Error, Board;
             public long SinceMs, NextTryMs, LastPingMs = long.MinValue, Mbps = -1;
+            public long SilentAttachPos = -1, SilentTriedMs = long.MinValue;   // 출력 없는 보드에 올리기를 보낸 attach(AttachRxPos)·시각 — 같은 attach 에선 10분에 한 번만
             public int Fails, PingFails, BootMark = -1;   // BootMark = 올라갈 때의 부팅 표시 수(PromptTracker BootMatches) — 달라지면 재부팅
             public volatile bool Busy;
             public DateTime? UpAt;
@@ -235,6 +278,21 @@ namespace UartHub
                         st.NextTryMs = now + 60000;
                         continue;
                     }
+                    // 올리기 run 을 보내지 않고 15초 뒤 다시 보는 경우 — 보내면 게이트에서 2분 기다리다 '!!! [hub-lan] dropped' 줄만 콘솔 로그에 쌓인다:
+                    //  · 사람이 쓰는 중(입력·화면 모드)
+                    //  · 연결 뒤 보드 출력이 0바이트인데 이 attach 에서 이미 한 번 보냈음(10분 안) — 첫 번째는 보낸다: 큐의 요청이 자동 깨우기(Arbiter.AutoNudge)로
+                    //    조용히 프롬프트에 있는 보드를 깨운다(그래도 0바이트면 꺼졌거나 배선 문제 — 10분에 한 번만 다시).
+                    // 부팅 중·상태 모름(출력 있음)은 그대로 보낸다 — 같은 자동 깨우기가 재부팅 뒤 프롬프트를 깨운다
+                    var psn = hub.Tracker(c)?.Snapshot();
+                    bool silent = ControlServer.NoOutput(c);
+                    bool silentTried = silent && st.SilentAttachPos == c.AttachRxPos && st.SilentTriedMs != long.MinValue && now - st.SilentTriedMs < 600000;
+                    if (silentTried || (psn != null && (psn.State == PromptState.HumanTyping || psn.State == PromptState.Fullscreen)))
+                    {
+                        if (st.State != "lost" && st.State != "failed" && (st.State != "waiting" || st.Error != "console_busy")) Set(c, st, "waiting", "console_busy", false);   // lost·failed 는 이유를 그대로 둔다
+                        st.NextTryMs = now + 15000;
+                        continue;
+                    }
+                    if (silent) { st.SilentAttachPos = c.AttachRxPos; st.SilentTriedMs = now; }
                     string script = LanPlan.UpScript(rule, ip);
                     if (!LanPlan.FitsRun(script)) { Set(c, st, "failed", "too_long"); st.NextTryMs = now + 600000; continue; }
                     st.Busy = true;
@@ -263,16 +321,6 @@ namespace UartHub
             catch (Exception) { return false; }
         }
 
-        static bool TcpOpen(string ip, int port, int ms)
-        {
-            try
-            {
-                using var t = new TcpClient();
-                return t.ConnectAsync(ip, port).Wait(ms) && t.Connected;
-            }
-            catch (Exception) { return false; }
-        }
-
         /// <summary>올리기 run 하나. 결과에 따라 up·wait·failed 와 다음 시도 시각.</summary>
         void BringUp(Cable c, St st, string script)
         {
@@ -292,11 +340,13 @@ namespace UartHub
                 if (o.State == "up")
                 {
                     // 막 주소를 받은 직후에는 Windows 쪽이 아직 못 닿을 수 있다(실측: 첫 확인 실패, 30초 뒤 성공) — 15초까지 다시 본다
-                    bool reach = false;
+                    bool reach = false, tcpOnly = false;
                     var tw = Stopwatch.StartNew();
                     while (!stopped)
                     {
-                        if (TcpOpen(st.Ip, 21, 3000)) { reach = true; break; }
+                        var probe = LanPlan.FtpCheck(st.Ip, LanPlan.FtpPort, 3000);
+                        if (probe == LanPlan.FtpProbe.Ok) { reach = true; break; }
+                        tcpOnly = probe == LanPlan.FtpProbe.NoLogin;
                         if (tw.ElapsedMilliseconds >= 15000) break;
                         Thread.Sleep(1000);
                     }
@@ -307,7 +357,7 @@ namespace UartHub
                         Set(c, st, "up");
                         return;
                     }
-                    o.Error = "pc_unreachable";
+                    o.Error = tcpOnly ? "ftp_login" : "pc_unreachable";
                 }
                 st.Fails++;
                 st.NextTryMs = Now + LanPlan.BackoffS(o.Error, st.Fails) * 1000L;

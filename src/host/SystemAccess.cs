@@ -611,16 +611,18 @@ namespace UartHub
                         if (line.Length == 0) continue;
                         if (line.Contains('\r')) { o.Append("err=base64\n"); r.Code = 7; break; }     // 실제 base64 -d 는 CR 을 거부한다
                         var f = line.Split(' ');
-                        if (f.Length != 3 || !(new[] { "SKILL.md", "uart", ".uart_hub" }.Contains(f[0]) || FakeExtraNames.Contains(f[0]))) { o.Append("err=name ").Append(f[0]).Append('\n'); r.Code = 6; break; }
+                        if (f.Length != 3 || !(new[] { "SKILL.md", "uart", ".uart_hub" }.Contains(f[0]) || SkillsDeployer.Docs.Contains(f[0]) || FakeExtraNames.Contains(f[0]))) { o.Append("err=name ").Append(f[0]).Append('\n'); r.Code = 6; break; }
                         if (f[1] != "644" && f[1] != "755") { o.Append("err=mode ").Append(f[1]).Append('\n'); r.Code = 6; break; }
                         try { files.Add((f[0], f[1], Convert.FromBase64String(f[2]))); }
                         catch (FormatException) { o.Append("err=base64\n"); r.Code = 7; break; }
                     }
                     if (r.Code > 0) break;
-                    var main = files.Where(x => !x.Name.Contains('/')).ToList();
+                    var main = files.Where(x => !x.Name.Contains('/') && !SkillsDeployer.Docs.Contains(x.Name)).ToList();
                     if (main.Count != 3) { o.Append("err=count ").Append(main.Count).Append('\n'); r.Code = 6; break; }
                     Directory.CreateDirectory(d);
-                    foreach (var f in main.OrderBy(x => x.Name == ".uart_hub" ? 0 : 1))
+                    // skills_wsl.sh 와 같은 순서: .uart_hub → 참고 문서(온 것만) → SKILL.md → uart
+                    main.AddRange(files.Where(x => SkillsDeployer.Docs.Contains(x.Name)));
+                    foreach (var f in main.OrderBy(x => x.Name == ".uart_hub" ? 0 : SkillsDeployer.Docs.Contains(x.Name) ? 1 : x.Name == "SKILL.md" ? 2 : 3))
                     {
                         File.WriteAllBytes(Path.Combine(d, f.Name), f.Data);
                         File.AppendAllText(Path.Combine(dir, "ops.log"), distro + " write " + f.Name + " " + f.Mode + " " + f.Data.Length + "\n", u8);
@@ -655,7 +657,7 @@ namespace UartHub
                     if (!mainMk) o.Append("ok=absent\n");
                     else
                     {
-                        foreach (var n in new[] { "SKILL.md", "uart", ".uart_hub" }) File.Delete(Path.Combine(d, n));
+                        foreach (var n in SkillsDeployer.Docs.Concat(new[] { "SKILL.md", "uart", ".uart_hub" })) File.Delete(Path.Combine(d, n));
                         File.AppendAllText(Path.Combine(dir, "ops.log"), distro + " remove " + arg + "\n", u8);
                         if (Directory.GetFileSystemEntries(d).Length == 0) { Directory.Delete(d); o.Append("ok=removed\n"); }
                         else o.Append("ok=removed_files\n");

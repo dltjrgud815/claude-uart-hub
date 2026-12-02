@@ -1,4 +1,4 @@
-// FTP 올리기 하나 — `uart fw` 의 LAN 경로(보드의 busybox ftpd: -A 익명·-w 쓰기·inbox 로 chroot).
+// FTP 올리기 하나 — `uart fw` 의 LAN 경로(보드의 busybox ftpd: -A 익명·-w 쓰기·inbox 로 chroot, 포트 LanPlan.FtpPort).
 //   필요한 명령만 쓴다: USER(·PASS) → TYPE I → PASV → STOR → 226. 데이터 연결은 PASV 응답의 주소 대신 제어 연결과 같은 주소로 붙는다.
 //   보내면서 원본 md5 를 다시 잰다(보내는 중 원본이 바뀌었는지 — 부르는 쪽이 보드 md5 와 함께 대조).
 using System;
@@ -56,7 +56,7 @@ namespace UartHub
         /// <summary>local 을 remote(서버 루트 기준 이름)로 올린다. 보낸 바이트의 md5(소문자). pct = 25·50·75·100 진행 알림.</summary>
         public static string Upload(string host, string local, string remote, long size, Action<int> pct)
         {
-            using var ctl = Connect(host, 21, 5000);
+            using var ctl = Connect(host, LanPlan.FtpPort, 5000);
             ctl.ReceiveTimeout = 30000; ctl.SendTimeout = 30000;
             var ns = ctl.GetStream();
             using var rd = new StreamReader(ns, Encoding.ASCII, false, 1024, leaveOpen: true);
@@ -69,7 +69,7 @@ namespace UartHub
                 return l;
             }
             Expect(null, 220);
-            if (Code(Expect("USER anonymous", 230, 331)) == 331) Expect("PASS uarthub", 230);
+            if (Code(Expect("USER " + LanPlan.FtpUser, 230, 331)) == 331) Expect("PASS " + LanPlan.FtpPass, 230);
             Expect("TYPE I", 200);
             int dp = PasvPort(Expect("PASV", 227));
             if (dp < 0) throw new IOException("FTP PASV: no port in the reply");

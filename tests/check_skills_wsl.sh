@@ -94,5 +94,17 @@ o="$(run "$H5" remove yyyy)"; rc=$?
 o="$(printf 'connect-uart/evil 644 eA==\n' | run "$H4" write)"; rc=$?
 [[ $rc -eq 6 && "$o" == "err=name connect-uart/evil" && ! -e "$k/connect-uart" ]] && ok "write extras: 모르는 이름 거부(6), 폴더 만들지 않음" || ng "extras name rc=$rc $o"
 
+# ---- 참고 문서(aging.md·fw.md·lan.md — SkillsDeployer.Docs): 넣기(SKILL.md 보다 먼저)·내용 그대로·remove 가 함께 지움
+dpayload() { for f in aging.md fw.md lan.md; do printf '%s 644 %s\n' "$f" "$(printf '# %s\n본문\n' "$f" | b64)"; done; payload "$1" "$2"; }
+H6="$T/h6"; mkdir -p "$H6/.claude"
+o="$(dpayload dddd 1 | run "$H6" write)"; rc=$?
+e6="$H6/.claude/skills/uart"
+[[ $rc -eq 0 && "$o" == *ok=installed* && -f "$e6/aging.md" && -f "$e6/fw.md" && -f "$e6/lan.md" && "$(stat -c %a "$e6/fw.md")" == 644 && "$(head -n1 "$e6/lan.md")" == '# lan.md' && -z "$(ls -A "$e6" | grep uart_hub_new_)" ]] \
+  && ok "write 참고 문서: 세 파일(644)·내용 그대로·임시 파일 없음" || ng "write docs rc=$rc $o $(ls -A "$e6")"
+o="$(payload dddd 2 | run "$H6" write)"; rc=$?
+[[ $rc -eq 0 && "$o" == *ok=updated* && -f "$e6/aging.md" ]] && ok "write 참고 문서 없이(옛 설치기) → 그대로 둠, 세 파일만 갱신" || ng "write no docs rc=$rc $o"
+o="$(run "$H6" remove dddd)"; rc=$?
+[[ $rc -eq 0 && "$o" == *ok=removed* && ! -e "$e6" ]] && ok "remove: 참고 문서까지 지우고 폴더도" || ng "remove docs rc=$rc $o $(ls -A "$e6" 2>&1)"
+
 echo "합계: $((n - fails))/$n PASS"
 (( fails == 0 ))

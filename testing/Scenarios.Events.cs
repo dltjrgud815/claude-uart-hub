@@ -1169,7 +1169,10 @@ namespace UartHub.Testing
             var sincePanic = System.Diagnostics.Stopwatch.StartNew();
             g.Inject("emit SIMCABEC " + B64("[  123.000000] Kernel panic - not syncing: cli test\r\n[  123.000100] Call trace:\r\n[  123.000200] sh invoked oom-killer: gfp_mask=0x0\r\n[  123.000300] ---[ end Kernel panic - not syncing: cli test ]---\r\n"), "panic·oom 줄");
             ctx.WaitUntil(() => fol.Lines.Count(l => l.Contains("\"kind\":\"panic\"") || l.Contains("\"kind\":\"oom\"")) == 2, 15000, "--follow: panic·oom 사건 줄 2");
-            ctx.Check(folMax.P.WaitForExit(10000) && folMax.P.ExitCode == 0 && folMax.Lines.Count == 2 && folMax.Lines[1].Contains("\"kind\":\"panic\""), "--follow --max 1: 머리 줄 + 사건 1줄 뒤 exit 0");
+            // --max 1 은 첫 사건 + 같은 시각(같은 RX 덩어리)의 형제 사건까지 — 다시 걸 때 --after '<ts>' 로 이어도 oom 을 잃지 않는다
+            bool maxOk = folMax.P.WaitForExit(10000) && folMax.P.ExitCode == 0 && folMax.Lines.Count == 3 && folMax.Lines[1].Contains("\"kind\":\"panic\"") && folMax.Lines[2].Contains("\"kind\":\"oom\"")
+                         && JsonDocument.Parse(folMax.Lines[1]).RootElement.GetProperty("ts").GetString() == JsonDocument.Parse(folMax.Lines[2]).RootElement.GetProperty("ts").GetString();
+            ctx.Check(maxOk, "--follow --max 1: 머리 줄 + panic + 같은 ts 의 oom 뒤 exit 0 (" + folMax.Lines.Count + "줄)");
             ctx.Check(folPipe.P.WaitForExit(10000) && folPipe.P.ExitCode == 141, "--follow: 표준 출력을 읽는 쪽이 닫히면 다음 쓰기에서 exit 141 (rc=" + (folPipe.P.HasExited ? folPipe.P.ExitCode.ToString(CultureInfo.InvariantCulture) : "?") + ")");
             var fp = JsonDocument.Parse(fol.Lines.First(l => l.Contains("\"kind\":\"panic\""))).RootElement;
             string ctxPath = J.S(fp, "context");
@@ -1249,9 +1252,21 @@ namespace UartHub.Testing
             // ⑦ 인자 오류 106 · 코어 명령은 --follow·--kind 를 받지 않음 · 읽기만
             var x2 = Cli(null, "aging", "--json"); var x3 = Cli(null, "events", Ps, "--kind", "nope", "--json");
             var x4 = Cli(null, "events", Ps, "--since", "yesterday", "--json"); var x5 = Cli(null, "aging", Ps, "--follow", "--json");
-            var x6 = Cli(null, "events", Ps, "--max", "1", "--json"); var x7 = Cli(null, "events", Ps, "--follow", "--max", "0", "--json");
+            var x6 = Cli(null, "events", Ps, "--max", "2001", "--json"); var x7 = Cli(null, "events", Ps, "--follow", "--max", "0", "--json");
             ctx.Check(new[] { x2, x3, x4, x5, x6, x7 }.All(x => x.Code == 106 && J.S(x.J, "status") == "rejected"),
-                      "인자 오류 106: aging 대상 없음 · 모르는 --kind · 잘못된 --since · aging --follow · --follow 없는 --max · --max 0 (" + string.Join(",", new[] { x2, x3, x4, x5, x6, x7 }.Select(x => x.Code)) + ")");
+                      "인자 오류 106: aging 대상 없음 · 모르는 --kind · 잘못된 --since · aging --follow · 한 번 읽기 --max 2001(상한 2000 넘음) · --max 0 (" + string.Join(",", new[] { x2, x3, x4, x5, x6, x7 }.Select(x => x.Code)) + ")");
+            // 한 번 읽기 --max N = 마지막 N건(토큰 — 기본 100): count ≤ N, 더 있으면 truncated·total
+            var m1 = Cli(null, "events", Ps, "--max", "1", "--json");
+            long m1Count = m1.J.TryGetProperty("count", out var m1c) ? m1c.GetInt64() : -1, m1Total = m1.J.TryGetProperty("total", out var m1t) ? m1t.GetInt64() : m1Count;
+            ctx.Check(m1.Code == 0 && m1Count == 1 && m1Total >= 6 && m1.J.TryGetProperty("truncated", out _), "한 번 읽기 --max 1 → 마지막 1건 + truncated·total(count " + m1Count + ", total " + m1Total + ")");
+            // --after <ts> = 그 시각 '뒤'만(감시 다시 걸기 — --since 는 그 시각 포함)
+            string ts1 = ev.J.GetProperty("events")[1].GetProperty("ts").GetString();
+            var af = Cli(null, "events", Ps, "--after", ts1, "--json"); var sn = Cli(null, "events", Ps, "--since", ts1, "--json");
+            int expAfter = evs.Count(x => x.Ts > evs[1].Ts), expSince = evs.Count(x => x.Ts >= evs[1].Ts);
+            ctx.Check(af.Code == 0 && J.N(af.J, "count") == expAfter && sn.Code == 0 && J.N(sn.J, "count") == expSince && expSince > expAfter,
+                      "--after " + ts1 + " → " + J.N(af.J, "count") + "건(그 시각 뒤만, 기대 " + expAfter + ") · --since 는 " + J.N(sn.J, "count") + "건(포함, 기대 " + expSince + ")");
+            var both = Cli(null, "events", Ps, "--after", ts1, "--since", "1h", "--json");
+            ctx.Check(both.Code == 106, "--after 와 --since 를 함께 쓰면 106");
             var y1 = Cli(null, "run", Ps, "echo x", "--follow", "--json"); var y2 = Cli(null, "ls", "--kind", "panic", "--json");
             ctx.Check(y1.Code == 106 && (J.S(y1.J, "error") ?? "").Contains("--follow") && y2.Code == 106 && (J.S(y2.J, "error") ?? "").Contains("--kind"),
                       "코어 명령은 --follow·--kind 를 받지 않음: run … --follow → 106 '" + J.S(y1.J, "error") + "', ls --kind → 106(Phase A 계약 그대로)");

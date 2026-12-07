@@ -128,6 +128,33 @@ namespace UartHub.App
             Save("14_tray_aging", TrayMock(z, false, true));
             Save("15_tray_icons", IconStrip(z));
             Dlg("16_fw_auto_confirm", new ConfirmWindow(Tray.FwAutoOnText("COM3 · EVB-A1 (7001)"), z));
+            // 17·18 펌웨어 확인 창(uart fw — 감독의 confirm 요청이 ConnectForm 으로 띄움). 글은 Cli.Fw.cs FwConfirm · Cli.FwNand.cs FwNandConfirmSpec 과 같게, 값은 예시
+            var fwc = new ConnectForm(new UiText
+            {
+                Title = L.T("UART 허브 · EVB-A1 (7002) 펌웨어 업데이트", "UART Hub · EVB-A1 (7002) firmware update"),
+                Head = L.T("EVB-A1 (7002)에 펌웨어를 씁니다", "Write firmware to EVB-A1 (7002)"),
+                Body = L.T("LAN(FTP)으로 파일을 넣고 보드를 재부팅해 업데이트합니다. 끝날 때까지 보드 전원을 끄지 마세요.\n직접 요청한 작업이 아니면 취소하세요.",
+                           "The file goes over LAN (FTP), then the board reboots and updates. Do not power off the board until it finishes.\nCancel if you did not ask for this."),
+                Bullets = { L.T("파일: ", "File: ") + "EVB-A1_firmware_v0.1.0.dat (135.2 MB)", L.T("구성: ", "Configuration: ") + "cfg_evb_a1", "md5: 3f2a9c0d5e7b41a8c6d2e9f0b1a2c3d4",
+                            L.T("지금: ", "Now: ") + "Linux version 5.10.0 (builder) #1 SMP PREEMPT Mon Dec 1 11:55:02 KST 2026", "COM: COM5" },
+                Ok = L.T("업데이트", "Update"),
+            }, 0, _ => { }, z);
+            fwc.Pose(0, true);
+            Dlg("17_fw_confirm", fwc);
+            var fwn = new ConnectForm(new UiText
+            {
+                Title = L.T("UART 허브 · EVB-A1 (7001) 빌드 폴더 굽기", "UART Hub · EVB-A1 (7001) build folder write"),
+                Head = L.T("EVB-A1 (7001)의 NAND 에 빌드 이미지를 굽습니다", "Write the build images to the NAND of EVB-A1 (7001)"),
+                Body = L.T("LAN(FTP)으로 파일을 넣고 보드 updater 로 NAND 에 쓴 뒤 재부팅합니다. 끝날 때까지 보드 전원을 끄지 마세요.\n직접 요청한 작업이 아니면 취소하세요.",
+                           "The files go over LAN (FTP), the board updater writes them to NAND, then the board reboots. Do not power off the board until it finishes.\nCancel if you did not ask for this."),
+                Bullets = { L.T("빌드: ", "Build: ") + "20261201_162400 · " + L.T("구성 ", "configuration ") + "cfg_evb_a1",
+                            L.T("파일 7개(99.9 MB): ", "7 files (99.9 MB): ") + "uboot.bin, kernel.bin, rootfs.bin, rtos.bin, fdt.bin, app.bin, data.bin",
+                            L.T("모드: ", "Mode: ") + L.T("다중 — updater 가 사용자 영역도 지울 수 있음", "multi — the updater may also erase the user area"),
+                            L.T("지금: ", "Now: ") + "Linux version 5.10.0 (builder) #1 SMP PREEMPT Mon Dec 1 16:24:00 KST 2026", "COM: COM3" },
+                Ok = L.T("굽기", "Write"),
+            }, 0, _ => { }, z);
+            fwn.Pose(0, true);
+            Dlg("18_fw_nand_confirm", fwn);
         }
 
         static IEnumerable<string> SampleLog() => new[]

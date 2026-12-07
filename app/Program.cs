@@ -32,6 +32,23 @@ namespace UartHub.App
             catch (Exception) { }
         }
 
+        /// <summary>
+        /// MTA 스레드에서 f 를 돌리고 끝날 때까지 기다린다(코어). Main 은 트레이(WinForms) 때문에 [STAThread] 인데, 코어가 이 STA 에서 COM 포트 열거(WMI, COM 객체)를 하고
+        /// Thread.Sleep 으로만 기다리면(메시지를 돌리지 않음) 런타임이 끝난 스레드를 치우지 못해 스레드 핸들·이벤트·메모리가 쌓인다
+        /// (2026-12-07 실측: 5일 동안 핸들 145만·개인 메모리 3.4GB, 제어 연결마다 스레드 하나). 예외는 그대로 Main 에 다시 던진다.
+        /// </summary>
+        static int OnMta(Func<int> f)
+        {
+            int rc = 0;
+            Exception ex = null;
+            var t = new Thread(() => { try { rc = f(); } catch (Exception e) { ex = e; } }) { Name = "core-main" };
+            t.SetApartmentState(ApartmentState.MTA);
+            t.Start();
+            t.Join();
+            if (ex != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw();
+            return rc;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -44,7 +61,7 @@ namespace UartHub.App
                 {
                     case null: return Installer.Main("portable", rest, RunInstallGui);
                     case "cli": return Cli.Run(rest);
-                    case "core": return CoreMain.Run(rest);
+                    case "core": return OnMta(() => CoreMain.Run(rest));
                     case "sup": return Sup(rest);
                     case "open": return OpenCmd.Run(rest);
                     case "version": return Version(rest);

@@ -296,7 +296,7 @@ namespace UartHub
                 i++;
                 FwSay(L.T("FTP 로 올림 " + i + "/" + c.NFiles.Count + " " + f.Name + " (" + Mb(f.Size) + "MB)", "uploading over FTP " + i + "/" + c.NFiles.Count + " " + f.Name + " (" + Mb(f.Size) + " MB)"));
                 string sent;
-                try { sent = FtpPut.Upload(c.Ip, f.Local, f.Name + ".part", f.Size, f.Size >= (32L << 20) ? p => FwSay(f.Name + " " + p + "%") : (Action<int>)null); }
+                try { sent = FtpPut.Upload(c.Ip, f.Local, f.Name + ".part", f.Size, f.Size >= (32L << 20) ? p => FwSay(f.Name + " " + p + "%") : (Action<int>)null, c.Src); }
                 catch (Exception e) when (e is IOException || e is SocketException || e is UnauthorizedAccessException)
                 {
                     FwNandRemove(c, false, out _);
@@ -356,7 +356,7 @@ namespace UartHub
             try
             {
                 File.WriteAllText(tmp, script, new UTF8Encoding(false));
-                FtpPut.Upload(c.Ip, tmp, FwNandScript.ScriptName, new FileInfo(tmp).Length, null);
+                FtpPut.Upload(c.Ip, tmp, FwNandScript.ScriptName, new FileInfo(tmp).Length, null, c.Src);
             }
             catch (Exception e) when (e is IOException || e is SocketException || e is UnauthorizedAccessException)
             {

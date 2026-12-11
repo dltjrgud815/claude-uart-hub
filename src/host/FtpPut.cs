@@ -41,9 +41,12 @@ namespace UartHub
             throw new IOException("FTP: connection closed in a multi-line reply");
         }
 
-        static TcpClient Connect(string host, int port, int ms)
+        /// <summary>host:port 에 연결. src = PC 어댑터 주소(lan.pc_iface.ip — 그 어댑터로 나감), null 이면 경로표대로.</summary>
+        public static TcpClient Connect(string host, int port, int ms, string src = null)
         {
-            var t = new TcpClient();
+            TcpClient t;
+            try { t = PcNet.Tcp(src); }
+            catch (Exception e) when (e is SocketException || e is FormatException) { throw new IOException("FTP: bind " + src + " failed: " + e.Message); }
             try
             {
                 if (!t.ConnectAsync(host, port).Wait(ms)) throw new IOException("FTP: connect timeout " + host + ":" + port);
@@ -53,10 +56,11 @@ namespace UartHub
             catch { t.Dispose(); throw; }
         }
 
-        /// <summary>local 을 remote(서버 루트 기준 이름)로 올린다. 보낸 바이트의 md5(소문자). pct = 25·50·75·100 진행 알림.</summary>
-        public static string Upload(string host, string local, string remote, long size, Action<int> pct)
+        /// <summary>local 을 remote(서버 루트 기준 이름)로 올린다. 보낸 바이트의 md5(소문자). pct = 25·50·75·100 진행 알림.
+        /// src = PC 어댑터 주소(제어·데이터 연결 모두 그 주소로 바인딩), null 이면 경로표대로.</summary>
+        public static string Upload(string host, string local, string remote, long size, Action<int> pct, string src = null)
         {
-            using var ctl = Connect(host, LanPlan.FtpPort, 5000);
+            using var ctl = Connect(host, LanPlan.FtpPort, 5000, src);
             ctl.ReceiveTimeout = 30000; ctl.SendTimeout = 30000;
             var ns = ctl.GetStream();
             using var rd = new StreamReader(ns, Encoding.ASCII, false, 1024, leaveOpen: true);
@@ -74,7 +78,7 @@ namespace UartHub
             int dp = PasvPort(Expect("PASV", 227));
             if (dp < 0) throw new IOException("FTP PASV: no port in the reply");
             using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
-            using (var data = Connect(host, dp, 5000))
+            using (var data = Connect(host, dp, 5000, src))
             {
                 data.SendTimeout = 60000;
                 Expect("STOR " + remote, 125, 150);

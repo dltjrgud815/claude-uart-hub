@@ -230,12 +230,13 @@ namespace UartHub
                 throw FwQuit(c, 106, "rejected", "route", L.T("fw_nand.dest_dir(" + r.DestDir + ")가 usb_lan.inbox(" + c.Lan.Inbox + ")와 같거나 그 안 — 받는 중인 파일이 updater 에 보임, 프로필 수정 필요", "fw_nand.dest_dir (" + r.DestDir + ") equals or is inside usb_lan.inbox (" + c.Lan.Inbox + ") — the updater would see partial uploads; fix the profile"));
             lan = FwLanEnsure(c, lan);
             c.Ip = FwS(lan, "ip");
+            c.Src = FwS(Prop(lan, "pc_iface"), "ip");
             c.Park = c.Lan.Inbox;
             var nm = c.NFiles.Select(f => f.Name).ToList();
             string proc = FwNandScript.ProcName(r.WriteCmd);
             if (!new[] { FwNandPlan.PlaceCmd(c.Lan.Inbox, r.DestDir, nm), FwNandScript.RemoveCmd(c.Lan.Inbox, r.DestDir, nm, true), FwNandScript.KillCmd(proc), FwNandScript.PollCmd(proc) }.All(LanPlan.FitsRun))
                 throw FwQuit(c, 106, "rejected", "route", L.T("파일이 많거나 이름이 길어 놓기·지우기 명령이 run 한도를 넘음 — --parts 로 나눠서", "Too many or too long file names: the place/remove command exceeds the run limit — split it with --parts"));
-            FwStep(c, "route", true, 0, "lan " + c.Ip);
+            FwStep(c, "route", true, 0, "lan " + c.Ip + (c.Src != null ? " via " + c.Src : ""));
 
             // ---- 보드: 도구·쉬는 중·버전·inbox 여유·dest_dir 에 남은 이미지/트리거(보드에 쓰지 않음)
             sw.Restart();
@@ -333,7 +334,7 @@ namespace UartHub
                 var files = c.NFiles.Select(f => new JObj().Set("name", f.Rel).Set("size", f.Size).Set("md5", f.Md5)).ToArray();
                 var o = new JObj().Set("status", "ok").Set("exit", 0L).Set("port", (long)c.Port).Set("board", c.Board ?? "").Set("com", c.Com ?? "")
                     .Set("method", "nand").Set("root", c.Root).Set("files", files).Set("size", c.Size).Set("mode", c.Mode ?? "multi").Set("loader", c.LoaderOn).Set("dry_run", c.DryRun)
-                    .Set("cfg", c.Cfg).Set("cfg_from", c.CfgFrom).Set("route", c.Route).Set("ip", c.Ip).Set("auto", c.Auto)
+                    .Set("cfg", c.Cfg).Set("cfg_from", c.CfgFrom).Set("route", c.Route).Set("ip", c.Ip).Set("pc_ip", c.Src).Set("auto", c.Auto)
                     .Set("version_before", c.VersionBefore ?? "").Set("free_kb", c.FreeKb).Set("need_kb", c.NeedKb);
                 if (checkOnly) o.Set("check", true);
                 else

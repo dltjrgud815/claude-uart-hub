@@ -2,6 +2,7 @@
 # uart — UART 허브 CLI 래퍼 v2(계획 C-7). WSL·Git Bash 에서 Windows 의 `UartHub.exe cli` 를 부른다.
 #   사용: uart <명령> [대상] [인자…] [--json …]   (ls status run send probe wait reboot log logpath hub · events aging(읽기만) …
 #         · connect [COMx [baud]]·disconnect COMx — 사람 전용: /connect-uart·/disconnect-uart skill 이 부른다. 인자는 그대로 넘긴다)
+#         · netif <c> [--json] — 래퍼에서만(아래 7): 보드에 닿는 PC 어댑터를 이 환경의 이름으로
 #
 # 계약
 #   1. exe: UART_HUB_EXE(Windows 경로 또는 /mnt/… 경로)가 있으면 그것, 없으면 아래 UART_HUB_EXE_DEFAULT(UartHub.exe 를 실행하면 새겨 넣는 한 줄 — 그 exe 의 경로).
@@ -16,6 +17,12 @@
 #   6. 호출 쪽 생존(K4 후속): WinExe 에는 TERM·INT 가 전달되지 않으므로 `cli --parent-pipe` 로 부르고, 이 래퍼가 쥔 파이프를 exe 의 표준 입력으로 준다
 #      (`exec {fd}> >(exe …)` + `wait $!`). 래퍼가 TERM·INT·HUP 를 받거나 kill 되면 파이프가 닫혀 exe 가 EOF 를 보고 바로 103 으로 끝나고,
 #      제어 연결이 닫혀 허브가 대기 중인 요청을 취소한다(보드로 미전송). 그래서 WSL 도 `exec` 로 래퍼를 바꿔치지 않는다.
+#   7. netif <c> [--json](exe 에 넘기지 않음): PC USB-LAN 어댑터가 보드마다 따로 있으면(모두 169.254/16) 경로표는 한 어댑터로만 보낸다.
+#      `uart lan <c> --json` 의 lan.pc_iface(허브가 찾은, 보드에 닿는 PC 어댑터)를 이 환경에서 쓸 값으로 찍는다 — 경로·설정은 바꾸지 않는다(sudo 불필요).
+#      WSL: MAC 이 같은 인터페이스 이름(mirrored 네트워킹) → curl --interface <이름>, ping -I <이름>. 못 찾으면(구버전 허브·MAC 다름)
+#           169.254 주소가 있는 인터페이스마다 ping -I 로 찾는다. Git Bash: Windows 소스 주소(pc_iface.ip) → curl --interface <주소>, ping -S <주소>.
+#      종료코드 0 · 100 lan_down(보드 LAN 이 up 아님·닿는 인터페이스 없음) · 106 사용법. 허브 호출 실패는 그 종료코드.
+#      시험용: UART_NETIF_LAN_JSON(허브 대신 이 lan 응답) · UART_NETIF_SYS(/sys/class/net 대신, 주면 ping 찾기는 하지 않음).
 # 환경변수: UART_HUB_DIR(/mnt/… 나 /c/… 면 Windows 경로로 바꿔 넘김) · UART_HUB_CONTROL_PORT · UART_PATH_STYLE(win|wsl|mixed)
 #          UART_WRAPPER_ECHO=1  실행하지 않고 넘길 인자(stderr 에 줄마다 argv[i]=…)와 exe·토큰(stdout)만 찍는다(진단용).
 set -uo pipefail
@@ -63,6 +70,73 @@ else case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*) envkind=gitbash ;; esac; fi
 [[ -n "$envkind" ]] || fail 103 hub_down "WSL·Git Bash 가 아님 — Windows 의 UartHub.exe cli 를 직접 쓰세요 — Not WSL or Git Bash: run UartHub.exe cli on Windows directly"
 if [[ $envkind == wsl ]]; then to_win() { wslpath -w "$1"; }; to_unix() { wslpath -u "$1"; }
 else to_win() { cygpath -w "$1"; }; to_unix() { cygpath -u "$1"; }; fi
+
+# ---- netif <c> [--json] (계약 7)
+netif_main() {
+  local tgt='' a usage="사용: uart netif <포트> [--json] — Usage: uart netif <port> [--json]"
+  shift
+  for a in "$@"; do
+    case "$a" in
+      --json) ;;
+      -*) fail 106 rejected "$usage" ;;
+      *) [[ -z "$tgt" ]] || fail 106 rejected "$usage"; tgt=$a ;;
+    esac
+  done
+  [[ -n "$tgt" ]] || fail 106 rejected "$usage"
+  local j rc=0
+  if [[ -n "${UART_NETIF_LAN_JSON:-}" ]]; then j=$UART_NETIF_LAN_JSON
+  else j="$(bash "${BASH_SOURCE[0]}" lan "$tgt" --json)"; rc=$?; fi
+  if (( rc != 0 )); then
+    if (( json_mode )); then printf '%s\n' "$j"; else printf '%s\n' "$j" >&2; fi
+    exit "$rc"
+  fi
+  # lan 객체 안의 첫 "state"·"ip" 는 lan.state·lan.ip(허브가 pc_iface 를 ip 뒤에 둔다), pc_iface 는 {name, mac, ip}
+  local rest=${j#*'"lan":{'} state='' ip='' mac='' pcip='' re pc
+  [[ "$rest" != "$j" ]] || rest=''
+  re='"state":"([a-z_]+)"'; [[ $rest =~ $re ]] && state=${BASH_REMATCH[1]}
+  re='"ip":"([0-9.]+)"'; [[ $rest =~ $re ]] && ip=${BASH_REMATCH[1]}
+  re='"pc_iface":\{([^}]*)\}'
+  if [[ $rest =~ $re ]]; then
+    pc=${BASH_REMATCH[1]}
+    re='"mac":"([0-9A-Fa-f:]+)"'; [[ $pc =~ $re ]] && mac=${BASH_REMATCH[1],,}
+    re='"ip":"([0-9.]+)"'; [[ $pc =~ $re ]] && pcip=${BASH_REMATCH[1]}
+  fi
+  [[ $state == up && -n $ip ]] || fail 100 lan_down "$tgt 의 LAN 이 up 이 아님(state=${state:-none}) — uart lan $tgt --json 확인 — LAN of $tgt is not up (state=${state:-none}): check uart lan $tgt --json"
+  local name='' from='' d n
+  if [[ $envkind == gitbash ]]; then
+    [[ -n $pcip ]] || fail 100 lan_down "허브가 보드에 닿는 PC 어댑터(pc_iface)를 알리지 않음(구버전 허브?) — The hub reports no pc_iface (older hub?)"
+    name=$pcip; from=hub
+  else
+    local sys=${UART_NETIF_SYS:-/sys/class/net}
+    if [[ -n $mac ]]; then
+      for d in "$sys"/*; do
+        [[ -r $d/address ]] || continue
+        read -r n < "$d/address" || true
+        if [[ ${n,,} == "$mac" ]]; then name=${d##*/}; from=hub; break; fi
+      done
+    fi
+    local cands=''
+    if [[ -z ${UART_NETIF_SYS:-} ]]; then cands=$(ip -4 -o addr show 2>/dev/null | awk '$4 ~ /^169\.254\./ && !s[$2]++ {print $2}'); fi
+    if [[ -z $name && -n $cands ]]; then        # 허브가 MAC 을 안 줬거나(구버전) MAC 이 다르면 인터페이스마다 ping -I
+      for n in $cands; do
+        if ping -c 1 -W 1 -I "$n" "$ip" > /dev/null 2>&1; then name=$n; from=probe; break; fi
+      done
+    fi
+    if [[ -z $name ]]; then
+      if [[ -z ${UART_NETIF_SYS:-} && -z $cands ]]; then
+        fail 100 lan_down "WSL 에 169.254 주소가 있는 인터페이스가 없음(NAT 모드?) — Windows 도구를 쓰세요: curl.exe --interface ${pcip:-<pc_ip>} · ping.exe -S ${pcip:-<pc_ip>} — No WSL interface has a 169.254 address (NAT mode?): use Windows tools with the source address"
+      fi
+      fail 100 lan_down "$tgt 보드($ip)에 닿는 WSL 인터페이스를 찾지 못함(pc_iface mac=${mac:-none}) — No WSL interface reaches the board of $tgt ($ip)"
+    fi
+  fi
+  if (( json_mode )); then
+    printf '{"status":"ok","exit":0,"target":%s,"ip":%s,"netif":%s,"mac":%s,"pc_ip":%s,"from":%s}\n' \
+      "$(json_str "$tgt")" "$(json_str "$ip")" "$(json_str "$name")" "$( [[ -n $mac ]] && json_str "$mac" || echo null)" \
+      "$( [[ -n $pcip ]] && json_str "$pcip" || echo null)" "$(json_str "$from")"
+  else printf '%s\n' "$name"; fi
+  exit 0
+}
+if [[ "${1:-}" == netif ]]; then netif_main "$@"; fi
 
 exe="${UART_HUB_EXE:-$UART_HUB_EXE_DEFAULT}"
 [[ -n "$exe" ]] || fail 103 hub_down "UartHub.exe 경로 없음(UART_HUB_EXE 미설정, 래퍼에 새겨진 경로 없음) — UartHub.exe 를 더블클릭해 허브를 시작하세요 — No UartHub.exe path (UART_HUB_EXE not set, none stored in this wrapper): double-click UartHub.exe to start the hub"

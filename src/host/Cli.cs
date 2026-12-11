@@ -603,6 +603,7 @@ namespace UartHub
                     extra.Set("lan_state", S(lan, "state") ?? "?");
                     if (S(lan, "ip") != null) extra.Set("lan_ip", S(lan, "ip"));
                     if (Prop(lan, "link_mbps").ValueKind == JsonValueKind.Number) extra.Set("lan_mbps", Prop(lan, "link_mbps").GetInt64());
+                    if (Prop(lan, "pc_iface").ValueKind == JsonValueKind.Object) extra.Raw("lan_pc_iface", Prop(lan, "pc_iface").GetRawText());   // 보드에 닿는 PC 어댑터 {name, mac, ip}
                     if (S(lan, "state") != "up" && S(lan, "error") != null) extra.Set("lan_error", S(lan, "error")).Set("lan_error_text", S(lan, "error_text") ?? "");
                 }
                 else extra.Set("lan_state", "unknown");
@@ -661,6 +662,7 @@ namespace UartHub
             if (S(resp, "message") != null) OutLine(S(resp, "message"));
             if (S(resp, "lan_state") != null)
                 OutLine("LAN: " + S(resp, "lan_state") + (S(resp, "lan_ip") != null ? " " + S(resp, "lan_ip") : "") + (S(resp, "lan_mbps") != null ? " " + S(resp, "lan_mbps") + "Mbps" : "")
+                        + (S(Prop(resp, "lan_pc_iface"), "name") is string pcn ? " (" + pcn + ")" : "")
                         + (S(resp, "lan_error_text") != null ? " — " + S(resp, "lan_error_text") : ""));
             var fw = Prop(resp, "fw");
             if (fw.ValueKind == JsonValueKind.Object)

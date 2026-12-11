@@ -121,7 +121,7 @@ namespace UartHub
             public int Port;
             public byte[] Key;
             public string Board, Com, Cable, File, Name, Md5, Serial, Dest, VersionBefore, VersionAfter;
-            public string Cfg, CfgFrom, Route, Ip, LanAfter, Park;
+            public string Cfg, CfgFrom, Route, Ip, Src, LanAfter, Park;   // Src = 보드에 닿는 PC 어댑터 주소(lan.pc_iface.ip — FTP 바인딩)
             public bool Auto, LanPaused;
             public long Size;
             public double XferS;
@@ -374,6 +374,7 @@ namespace UartHub
                 if (c.Lan == null) throw FwQuit(c, 106, "rejected", "route", L.T("lan 이 켜져 있지만 보드에 맞는 usb_lan 규칙이 없음", "lan is on but no usb_lan rule matches the board"));
                 lan = FwLanEnsure(c, lan);
                 c.Ip = FwS(lan, "ip");
+                c.Src = FwS(Prop(lan, "pc_iface"), "ip");
                 c.Park = c.Lan.Inbox;
             }
             else
@@ -534,7 +535,7 @@ namespace UartHub
             FwSay(L.T("FTP 로 올림(" + c.Ip + ")", "uploading over FTP (" + c.Ip + ")"));
             string sent;
             var tw = Stopwatch.StartNew();
-            try { sent = FtpPut.Upload(c.Ip, c.File, FwPlan.LanPart, c.Size, p => FwSay(p + "%")); }
+            try { sent = FtpPut.Upload(c.Ip, c.File, FwPlan.LanPart, c.Size, p => FwSay(p + "%"), c.Src); }
             catch (Exception e) when (e is IOException || e is SocketException || e is UnauthorizedAccessException)
             {
                 FwRun(c, "rm -f " + part, 60);
@@ -542,7 +543,7 @@ namespace UartHub
             }
             c.XferS = tw.Elapsed.TotalSeconds;
             if (sent != c.Md5) { FwRun(c, "rm -f " + part, 60); throw FwQuit(c, 104, "md5_mismatch", "upload", L.T("전송 중 원본이 바뀜(md5 " + sent + " ≠ " + c.Md5 + ")", "The source changed during the transfer (md5 " + sent + " ≠ " + c.Md5 + ")")); }
-            FwStep(c, "upload", true, sw.ElapsedMilliseconds, "ip=" + c.Ip + " " + MbS(c) + "MB/s");
+            FwStep(c, "upload", true, sw.ElapsedMilliseconds, "ip=" + c.Ip + (c.Src != null ? " via " + c.Src : "") + " " + MbS(c) + "MB/s");
 
             sw.Restart();
             FwSay(L.T("보드에서 md5 대조", "verifying md5 on the board"));
@@ -656,6 +657,7 @@ namespace UartHub
                     .Set("file", c.Name).Set("size", c.Size).Set("md5", c.Md5).Set("cfg", c.Cfg).Set("cfg_from", c.CfgFrom).Set("route", c.Route).Set("auto", c.Auto)
                     .Set("version_before", c.VersionBefore ?? "");
                 if (c.Ip != null) o.Set("ip", c.Ip);
+                if (c.Src != null) o.Set("pc_ip", c.Src);
                 if (c.Route == "usb") o.Set("serial", c.Serial);
                 if (checkOnly) o.Set("check", true);
                 else

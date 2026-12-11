@@ -9,6 +9,8 @@
 //   에이징 세션 중에는 자동으로 올리지 않는다(cables.<id>.lan.during_aging 으로 켬).
 //   스크립트 종료코드: 0 올라감(UH_LAN_OK <ip> <Mbps>) · 20 부팅 직후라 기다림(UH_LAN_WAIT <초>) · 10 외부 5V 있음(PC USB 케이블?) — 켜지 않음
 //                      · 11 어댑터 안 잡힘 · 12 같은 IP 가 이미 있음 · 13 ifconfig 실패 · 14 링크 없음(랜선·PC 어댑터).
+//   PC 어댑터가 보드마다 따로 있으면(모두 169.254/16) 보드 IP 에 닿는 어댑터를 찾아(LanIface.cs PcNet) 그 주소로 바인딩해 ping·FTP 확인을 하고
+//   lan.pc_iface 로 알린다 — CLI(uart fw 의 FTP)·WSL(uart netif)이 같은 어댑터를 쓴다.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -70,13 +72,14 @@ namespace UartHub
         /// <summary>FTP 확인 결과: 로그인됨 · TCP 연결 안 됨 · 연결은 되지만 로그인 안 됨(다른 ftpd·ftpd 가 곧 끊음·시간 초과).</summary>
         public enum FtpProbe { Ok, NoConnect, NoLogin }
 
-        /// <summary>허브 ftpd 에 로그인이 되는가(220 → USER → 230, 또는 331 → PASS → 230). ms = 연결부터 로그인까지 전체 한도.</summary>
-        public static FtpProbe FtpCheck(string host, int port, int ms)
+        /// <summary>허브 ftpd 에 로그인이 되는가(220 → USER → 230, 또는 331 → PASS → 230). ms = 연결부터 로그인까지 전체 한도.
+        /// src = PC 어댑터 주소(그 어댑터로 나감, null 이면 경로표대로). 그 주소에 바인딩하지 못하면 NoConnect.</summary>
+        public static FtpProbe FtpCheck(string host, int port, int ms, string src = null)
         {
             var sw = Stopwatch.StartNew();
             try
             {
-                using var t = new TcpClient();
+                using var t = PcNet.Tcp(src);
                 try { if (!t.ConnectAsync(host, port).Wait(ms) || !t.Connected) return FtpProbe.NoConnect; }
                 catch (Exception) { return FtpProbe.NoConnect; }
                 try
@@ -149,8 +152,11 @@ namespace UartHub
             "no_carrier" => L.T("링크 없음(랜선·PC 쪽 어댑터 확인)", "No link (check the LAN cable and the PC-side adapter)"),
             "ping" => L.T("ping 응답 없음", "No ping reply"),
             "reboot" => L.T("보드 재부팅(콘솔의 부팅 표시)", "Board rebooted (boot marker on the console)"),
-            "pc_unreachable" => L.T("보드는 올라갔지만 PC 에서 닿지 않음(PC 쪽 어댑터·주소 확인)", "The board is up but the PC cannot reach it (check the PC-side adapter and address)"),
+            "pc_unreachable" => L.T("보드는 올라갔지만 PC 의 어느 169.254 어댑터에서도 닿지 않음(PC 쪽 어댑터·랜선 확인 — 시도한 어댑터는 pc_tried)",
+                                    "The board is up but no 169.254 adapter on the PC reaches it (check the PC-side adapter and cable — adapters tried: pc_tried)"),
             "ftp_login" => L.T("PC 에서 보드 FTP 포트(" + FtpPort + ")에 닿지만 로그인이 안 됨(보드에 ftpd 가 없거나 다른 프로그램이 그 포트를 씀)", "The PC reaches the board FTP port (" + FtpPort + ") but cannot log in (no ftpd on the board, or another program uses the port)"),
+            "ftp_connect" => L.T("PC 어댑터(pc_iface)로 보드에 닿지만(ping) FTP 포트(" + FtpPort + ")가 연결을 받지 않음(보드 ftpd 가 안 떴거나 막힘)",
+                                 "The PC adapter (pc_iface) reaches the board (ping) but the FTP port (" + FtpPort + ") does not accept connections (the board ftpd is not running or is blocked)"),
             "no_rule" => L.T("이 보드에 맞는 usb_lan 규칙이 없음(제품 프로필)", "No usb_lan rule matches this board (product profile)"),
             "bad_ip" => L.T("보드 IP 를 정하지 못함(cables.<id>.lan.ip)", "Could not decide the board IP (cables.<id>.lan.ip)"),
             "too_long" => L.T("올리기 스크립트가 run 길이 상한을 넘음(프로필 명령을 줄일 것)", "The bring-up script exceeds the run length limit (shorten the profile commands)"),
@@ -170,6 +176,9 @@ namespace UartHub
             public int Fails, PingFails, BootMark = -1;   // BootMark = 올라갈 때의 부팅 표시 수(PromptTracker BootMatches) — 달라지면 재부팅
             public volatile bool Busy;
             public DateTime? UpAt;
+            public PcIf PcIf;               // 보드에 닿는 PC 어댑터(이번 확인) — up·ftp_login 일 때 lan.pc_iface
+            public string PrefMac;          // 지난번에 닿은 어댑터(다음 찾기에서 먼저 봄 — 지우지 않음)
+            public List<PcIf> Tried;        // pc_unreachable 일 때 시도한 어댑터(lan.pc_tried)
         }
 
         readonly Hub hub;
@@ -217,9 +226,13 @@ namespace UartHub
         void Set(Cable c, St st, string state, string error = null, bool mark = true)
         {
             string old;
-            lock (l) { old = st.State + "|" + st.Error; st.State = state; st.Error = error; st.SinceMs = Now; }
+            lock (l)
+            {
+                old = st.State + "|" + st.Error; st.State = state; st.Error = error; st.SinceMs = Now;
+                if (state != "up" && state != "failed") { st.PcIf = null; st.Tried = null; }   // 어댑터는 이번 확인 결과만 알린다(PrefMac 은 남김)
+            }
             if (!mark || old == state + "|" + error) return;
-            string msg = state == "up" ? "lan up " + st.Ip + (st.Mbps > 0 ? " " + st.Mbps + "Mbps" : "") + " (ftp)"
+            string msg = state == "up" ? "lan up " + st.Ip + (st.Mbps > 0 ? " " + st.Mbps + "Mbps" : "") + " (ftp" + (st.PcIf != null ? ", " + st.PcIf.Name : "") + ")"
                        : state == "failed" ? "lan failed " + error + " — " + LanPlan.ErrorText(error)
                        : state == "lost" ? "lan lost " + st.Ip + " (" + (error ?? "ping") + ")"
                        : state == "off" ? "lan off" : null;
@@ -307,7 +320,9 @@ namespace UartHub
         {
             try
             {
-                bool ok = Ping(st.Ip, 1500) || Ping(st.Ip, 1500);
+                string src = st.PcIf?.Ip;   // 찾아 둔 어댑터로(없으면 경로표대로)
+                bool ok = PcNet.Echo(src, st.Ip, 1500) || PcNet.Echo(src, st.Ip, 1500);
+                if (!ok && FindIface(st, out _) is PcIf f) { SetIface(c, st, f); ok = true; }   // 옮겨 꽂았거나 어댑터 주소가 바뀜 — 후보 전체에서 다시 찾는다
                 if (ok) { st.PingFails = 0; return; }
                 if (++st.PingFails >= 2) { Set(c, st, "lost", "ping"); st.NextTryMs = Now; st.Fails = 0; st.PingFails = 0; }
             }
@@ -315,10 +330,15 @@ namespace UartHub
             finally { st.Busy = false; }
         }
 
-        static bool Ping(string ip, int ms)
+        /// <summary>보드 IP 에 닿는 PC 어댑터(ICMP, 지난번 어댑터 먼저). 169.254 어댑터가 없거나 아무 어댑터도 닿지 않으면 null.</summary>
+        static PcIf FindIface(St st, out List<PcIf> tried)
+            => PcNet.Find(PcNet.Candidates(), st.PrefMac, i => PcNet.Echo(i.Ip, st.Ip, 700), out tried);
+
+        void SetIface(Cable c, St st, PcIf f)
         {
-            try { using var p = new Ping(); return p.Send(ip, ms).Status == IPStatus.Success; }
-            catch (Exception) { return false; }
+            bool changed = !f.Same(st.PcIf);
+            st.PcIf = f; st.PrefMac = f.Mac;
+            if (changed) hub.Log.Write("lan " + c.Id + " pc_iface " + f);
         }
 
         /// <summary>올리기 run 하나. 결과에 따라 up·wait·failed 와 다음 시도 시각.</summary>
@@ -336,20 +356,28 @@ namespace UartHub
                     return;
                 }
                 var o = LanPlan.Interpret(rc, outLines);
+                st.Tried = null;
+                if (o.State != "up") st.PcIf = null;
                 if (o.State == "wait") { st.NextTryMs = now + o.WaitS * 1000L; Set(c, st, "waiting", "boot_uptime", false); return; }
                 if (o.State == "up")
                 {
-                    // 막 주소를 받은 직후에는 Windows 쪽이 아직 못 닿을 수 있다(실측: 첫 확인 실패, 30초 뒤 성공) — 15초까지 다시 본다
+                    // 막 주소를 받은 직후에는 Windows 쪽이 아직 못 닿을 수 있다(실측: 첫 확인 실패, 30초 뒤 성공) — 15초까지 다시 본다.
+                    // 매번 보드에 닿는 PC 어댑터를 찾아(ICMP) 그 주소로 바인딩해 확인한다 — 못 찾으면 경로표대로(ICMP 를 막은 보드·169.254 어댑터가 없는 PC)
                     bool reach = false, tcpOnly = false;
+                    PcIf via = null;
+                    List<PcIf> tried = null;
                     var tw = Stopwatch.StartNew();
                     while (!stopped)
                     {
-                        var probe = LanPlan.FtpCheck(st.Ip, LanPlan.FtpPort, 3000);
+                        via = FindIface(st, out tried);
+                        var probe = LanPlan.FtpCheck(st.Ip, LanPlan.FtpPort, 3000, via?.Ip);
                         if (probe == LanPlan.FtpProbe.Ok) { reach = true; break; }
                         tcpOnly = probe == LanPlan.FtpProbe.NoLogin;
                         if (tw.ElapsedMilliseconds >= 15000) break;
                         Thread.Sleep(1000);
                     }
+                    if (via != null) SetIface(c, st, via);
+                    else { st.PcIf = null; if (!reach) st.Tried = tried; }
                     if (reach)
                     {
                         st.Mbps = o.Mbps; st.Fails = 0; st.PingFails = 0; st.LastPingMs = Now; st.UpAt = hub.Clock.Now;
@@ -357,7 +385,7 @@ namespace UartHub
                         Set(c, st, "up");
                         return;
                     }
-                    o.Error = tcpOnly ? "ftp_login" : "pc_unreachable";
+                    o.Error = tcpOnly ? "ftp_login" : via != null ? "ftp_connect" : "pc_unreachable";   // ftp_connect = 어댑터는 ping 으로 닿지만 FTP 포트가 안 받음
                 }
                 st.Fails++;
                 st.NextTryMs = Now + LanPlan.BackoffS(o.Error, st.Fails) * 1000L;
@@ -421,6 +449,14 @@ namespace UartHub
             if (!en && st == null) return null;
             var o = new JObj().Set("enabled", en).Set("state", st?.State ?? "pending");
             if (st?.Ip != null) o.Set("ip", st.Ip);
+            // 보드에 닿는 PC 어댑터(이번 확인). ip 뒤에 둔다 — 래퍼(uart netif)는 lan 안의 첫 "ip" 를 보드 IP 로 읽는다
+            if (st != null && (st.State == "up" || st.State == "failed"))
+            {
+                var pi = st.PcIf;
+                var tr = st.Tried;
+                if (pi != null) o.Set("pc_iface", pi.ToJson());
+                else if (tr != null && st.State == "failed") o.Set("pc_tried", tr.Select(x => x.ToJson()));
+            }
             if (st?.Error != null) o.Set("error", st.Error).Set("error_text", LanPlan.ErrorText(st.Error));
             if (st != null) o.Set("since_s", Math.Round(Math.Max(0, Now - st.SinceMs) / 1000.0, 1));
             if (st != null && st.Mbps > 0) o.Set("link_mbps", st.Mbps);

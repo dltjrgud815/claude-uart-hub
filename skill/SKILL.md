@@ -33,6 +33,7 @@ U=~/.claude/skills/uart/uart      # WSL 과 Windows(Git Bash) 공통. 어느 폴
 | 에이징 시작·끝·"기록 중이야?"·"panic 나면 알려줘"·"결과 정리해줘" | `session …`·`events …` | **`aging.md` 를 먼저 Read** |
 | "이 FW/빌드 폴더 7002 에 구워줘" · "빌드해서 구워 보고 확인해" | `fw … --check` → `fw …` | **`fw.md` 를 먼저 Read** |
 | "LAN 연결됐어?" | `$U lan 7002 --json` | **`lan.md`** |
+| "WSL 에서 7004 보드에 curl·ping"(PC 어댑터가 여럿) | `IF=$($U netif 7004)` → `curl --interface "$IF" …` · `ping -I "$IF" …` | **`lan.md`** |
 | "허브 영어로 바꿔줘" | `$U hub language en --json`(`ko`·`auto`) — 허브가 다시 켜져 열린 터미널이 끊긴다 | `action` |
 
 ## 반드시 지킬 것
